@@ -1,4 +1,4 @@
-// Verification binary for leg_ik and gait (numeric checks only, no drawing).
+// Verification binary for leg_ik, gait and posture (numeric checks only, no drawing).
 //
 // Checks:
 //   [IK] FK<->IK roundtrip (both elbow configurations), knee-back
@@ -9,6 +9,8 @@
 //   [4] Periodicity: state at phase 1.0 matches phase 0.0
 //   [5] Diagonal pair: FL and RR servo angles are identical (trot)
 //   [6] Turning: per-side stride scaling (left/right foot travel)
+//   [7] Posture: static tilt recovery from accel, complementary filter
+//       convergence, gyro sign agreement with the accel angles
 //
 // Tolerances follow the original numeric check: foot step <= 8 mm,
 // servo step <= 12 deg, period tolerance 1e-6 deg, IK roundtrip 1e-9.
@@ -23,6 +25,7 @@
 
 #include "../gait.hpp"
 #include "../leg_ik.hpp"
+#include "../posture.hpp"
 
 namespace {
 
@@ -263,12 +266,91 @@ void test_turn() {
     std::printf("\n");
 }
 
+void test_posture() {
+    std::printf("[7] Posture estimation (accel tilt, complementary filter)\n");
+    constexpr double kTiltTolDeg = 3.0;
+    constexpr double kDt = 0.02;
+    char buf[128];
+
+    // Static tilts, one axis at a time. The vectors are the world "up"
+    // direction seen in the body frame (x forward, y left, z up).
+    for (double deg : {0.0, 15.0, -15.0, 30.0, -30.0}) {
+        const double s = std::sin(deg * kDegToRad);
+        const double c = std::cos(deg * kDegToRad);
+        const Tilt p = accel_tilt(-s, 0.0, c);
+        std::snprintf(buf, sizeof(buf), "pitch %+.0f: got %+.2f / roll %+.2f",
+                      deg, p.pitch_deg, p.roll_deg);
+        check(near(p.pitch_deg, deg, kTiltTolDeg) &&
+                  near(p.roll_deg, 0.0, kTiltTolDeg), buf);
+        const Tilt r = accel_tilt(0.0, s, c);
+        std::snprintf(buf, sizeof(buf), "roll %+.0f: got %+.2f / pitch %+.2f",
+                      deg, r.roll_deg, r.pitch_deg);
+        check(near(r.roll_deg, deg, kTiltTolDeg) &&
+                  near(r.pitch_deg, 0.0, kTiltTolDeg), buf);
+    }
+
+    // Convergence: settle at (-30, -30 roll), then hold the sensor at a
+    // different attitude with the gyro silent.
+    {
+        ComplementaryFilter f;
+        for (int i = 0; i < 500; ++i) f.update(0.5, -0.4330, 0.75, 0, 0, kDt);
+        const Tilt target = accel_tilt(-0.2588, 0.3304, 0.9077);
+        const bool wrong = std::fabs(f.pitch_deg() - target.pitch_deg) > 20.0 &&
+                           std::fabs(f.roll_deg() - target.roll_deg) > 20.0;
+        for (int i = 0; i < 500; ++i)
+            f.update(-0.2588, 0.3304, 0.9077, 0, 0, kDt);
+        check(wrong && near(f.pitch_deg(), target.pitch_deg, 0.1) &&
+                  near(f.roll_deg(), target.roll_deg, 0.1),
+              "filter converges to accel angles from a wrong estimate");
+    }
+
+    // Constant gyro rate, pure integration (alpha = 1): direction and size.
+    for (double rate : {10.0, -10.0}) {
+        ComplementaryFilter p(1.0), r(1.0);
+        for (int i = 0; i < 50; ++i) {
+            p.update(0.0, 0.0, 1.0, rate, 0.0, kDt);
+            r.update(0.0, 0.0, 1.0, 0.0, rate, kDt);
+        }
+        std::snprintf(buf, sizeof(buf), "gyro %+.0f dps for 1 s: pitch %+.2f, "
+                      "roll %+.2f", rate, p.pitch_deg(), r.roll_deg());
+        check(near(p.pitch_deg(), rate, 1e-9) && near(p.roll_deg(), 0.0, 1e-9) &&
+                  near(r.roll_deg(), rate, 1e-9) &&
+                  near(r.pitch_deg(), 0.0, 1e-9), buf);
+    }
+
+    // Sign agreement: rotate the body about +y (pitch) or +x (roll) by the
+    // right-hand rule. The accel angle of the rotated "up" vector must match
+    // the gyro-only integration of the same rate.
+    {
+        const double a = 20.0 * kDegToRad;
+        // Body +y rotation tips the nose down: up gains a -x component.
+        // Body +x rotation lifts the left side: up gains a +y component.
+        const Tilt p = accel_tilt(-std::sin(a), 0.0, std::cos(a));
+        const Tilt r = accel_tilt(0.0, std::sin(a), std::cos(a));
+        ComplementaryFilter f(1.0);
+        for (int i = 0; i < 50; ++i) f.update(0.0, 0.0, 1.0, 20.0, 20.0, kDt);
+        check(near(p.pitch_deg, 20.0, 1e-9) && near(r.roll_deg, 20.0, 1e-9) &&
+                  near(f.pitch_deg(), p.pitch_deg, 1e-9) &&
+                  near(f.roll_deg(), r.roll_deg, 1e-9),
+              "gyro signs agree with the accel angle definitions");
+    }
+
+    // Default blend factor: one step from zero moves 2% toward the accel.
+    {
+        ComplementaryFilter f;
+        f.update(-0.5, 0.0, 0.8660254, 0.0, 0.0, kDt);
+        check(near(f.pitch_deg(), 0.6, 1e-3), "default alpha is 0.98");
+    }
+    std::printf("\n");
+}
+
 }  // namespace
 
 int main() {
     test_leg_ik();
     test_gait();
     test_turn();
+    test_posture();
     std::printf("Result: %s\n", g_failures == 0 ? "ALL PASS" : "FAILURES PRESENT");
     return g_failures == 0 ? 0 : 1;
 }

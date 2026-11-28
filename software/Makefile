@@ -1,7 +1,7 @@
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -Wall -Wextra -O2
 
-LIB_SRC := leg_ik.cpp gait.cpp
+LIB_SRC := leg_ik.cpp gait.cpp posture.cpp
 LIB_OBJ := $(LIB_SRC:.cpp=.o)
 TEST_BIN := tests/test_main
 
@@ -12,7 +12,7 @@ all: $(TEST_BIN)
 %.o: %.cpp %.hpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-tests/test_main.o: tests/test_main.cpp leg_ik.hpp gait.hpp
+tests/test_main.o: tests/test_main.cpp leg_ik.hpp gait.hpp posture.hpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(TEST_BIN): $(LIB_OBJ) tests/test_main.o
