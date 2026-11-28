@@ -46,6 +46,7 @@ struct Result {
     double stride;
     double duty;
     double step_height;
+    double hip_height;
     bool feasible = true;
     double min_angle = kInfinity;
     double max_angle = -kInfinity;
@@ -55,7 +56,7 @@ struct Result {
 };
 
 Result evaluate(const quadruped::GaitConfig& cfg) {
-    Result result{cfg.stride, cfg.duty, cfg.step_height};
+    Result result{cfg.stride, cfg.duty, cfg.step_height, cfg.hip_height};
     for (const auto& row : quadruped::generate_cycle(cfg)) {
         for (double angle : row) {
             result.min_angle = std::min(result.min_angle, angle);
@@ -109,7 +110,10 @@ int main() {
             cfg.duty = duty;
             for (double height : {10.0, 14.0, 18.0}) {
                 cfg.step_height = height;
-                results.push_back(evaluate(cfg));
+                for (double hip_height : {85.0, 90.0, 95.0, 100.0}) {
+                    cfg.hip_height = hip_height;
+                    results.push_back(evaluate(cfg));
+                }
             }
         }
     }
@@ -118,10 +122,11 @@ int main() {
                      [](const Result& a, const Result& b) {
                          return a.mean_margin > b.mean_margin;
                      });
-    std::puts("Stride(mm)  Duty  Step height(mm)  Status  Min(mm)  Mean(mm)  Under 3mm");
+    std::puts("Step height does not affect the stance margin.");
+    std::puts("Stride(mm)  Duty  Step height(mm)  Hip height(mm)  Status  Min(mm)  Mean(mm)  Under 3mm");
     for (const Result& result : results) {
-        std::printf("%10.0f  %4.2f  %15.0f  %-6s  %7.2f  %8.2f  %8.2f%%",
-                    result.stride, result.duty, result.step_height,
+        std::printf("%10.0f  %4.2f  %15.0f  %14.0f  %-6s  %7.2f  %8.2f  %8.2f%%",
+                    result.stride, result.duty, result.step_height, result.hip_height,
                     result.feasible ? "OK" : "REJECT", result.min_margin,
                     result.mean_margin, result.under_three_percent);
         if (!result.feasible) {
@@ -135,9 +140,10 @@ int main() {
     int rank = 0;
     for (const Result& result : results) {
         if (!result.feasible) continue;
-        std::printf("%d. Stride %.0f mm, duty %.2f, step height %.0f mm, mean margin %.2f mm\n",
+        std::printf("%d. Stride %.0f mm, duty %.2f, step height %.0f mm, "
+                    "hip height %.0f mm, mean margin %.2f mm\n",
                     ++rank, result.stride, result.duty, result.step_height,
-                    result.mean_margin);
+                    result.hip_height, result.mean_margin);
         if (rank == 5) break;
     }
     if (rank == 0) std::puts("No feasible configurations");
