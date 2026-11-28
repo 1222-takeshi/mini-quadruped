@@ -4,16 +4,19 @@
 * コンパイル確認済み (2026-11-11): arduino-cli 1.6.0、
 * arduino:avr 1.8.8、Adafruit PWM Servo Driver Library 3.0.3 で
 * arduino:avr:nano 向けにコンパイル成功 (Flash 8186 bytes / RAM 304 bytes)。
+* 上記の確認とサイズは MPU-6050 対応を追加する前のもの。
 * フラッシュ書き込みと実機動作の確認は未実施 (docs/BRINGUP.md の Stage A)。
 *
 * シリアルコマンド (9600 bps, 改行終端): 起動時は歩行せず中立姿勢で保持する。
 *   n = 中立姿勢, c = 全サーボ raw 90°, s <ch> <deg> = 個別サーボ指定,
-*   g = 歩行の開始/停止トグル, ? = ヘルプ表示。校正手順は docs/BRINGUP.md。
+*   g = 歩行の開始/停止トグル, p = 姿勢ログの開始/停止トグル,
+*   ? = ヘルプ表示。校正手順は docs/BRINGUP.md。
 *
 * 依存ライブラリ: Adafruit PWM Servo Driver Library
 * (ライブラリマネージャからインストール。Wire は標準ライブラリ)
 *
 * 構成: Nano --(I2C)--> PCA9685 --(PWM)--> MG90S x8
+*       Nano --(I2C)--> MPU-6050 (任意。未接続でも動作する。docs/POSTURE.md)
 * 歩容パラメータと計算式は PC 側 gait.cpp / leg_ik.cpp と同一。
 * パラメータを変更したら C++ 側 (GaitConfig) と揃えること。
 */
@@ -52,6 +55,13 @@ const int KNEE_DIR[4] = {1, 1, 1, 1};
 const float HIP_OFFSET[4] = {0.0, 0.0, 0.0, 0.0};
 const int CH_HIP[4] = {0, 2, 4, 6}; // PCA9685 チャンネル
 const int CH_KNEE[4] = {1, 3, 5, 7};
+
+// MPU-6050 (PCA9685 と同じ I2C バス。レンジは起動時の既定値のまま)
+const uint8_t IMU_ADDR = 0x68; // AD0 = low
+const float ACCEL_LSB_PER_G = 16384.0; // +/-2 g
+const float GYRO_LSB_PER_DPS = 131.0; // +/-250 deg/s
+const float FILTER_ALPHA = 0.98; // posture.hpp の ComplementaryFilter と同じ
+const unsigned long LOG_MS = 200; // 姿勢ログの出力間隔 [ms]
 
 // ===================== 実装 =====================
 Adafruit_PWMServoDriver pwm = Adafruit_PWMServoDriver(0x40);
@@ -110,6 +120,85 @@ setServoAngle(CH_HIP[leg], hip);
 setServoAngle(CH_KNEE[leg], knee);
 }
 
+// ===================== 姿勢推定 (MPU-6050) =====================
+bool imuPresent = false;
+bool postureLogging = false;
+bool postureFresh = false; // 前回のログ出力以降に有効なサンプルがあったか
+float pitchDeg = 0.0; // + で機首下げ
+float rollDeg = 0.0; // + で左側上げ
+
+bool imuWrite(uint8_t reg, uint8_t value) {
+Wire.beginTransmission(IMU_ADDR);
+Wire.write(reg);
+Wire.write(value);
+return Wire.endTransmission() == 0;
+}
+
+// reg から len バイト読む。失敗や不足があれば false (buf は使わないこと)
+bool imuRead(uint8_t reg, uint8_t *buf, uint8_t len) {
+Wire.beginTransmission(IMU_ADDR);
+Wire.write(reg);
+if (Wire.endTransmission(false) != 0) return false;
+if (Wire.requestFrom(IMU_ADDR, len) != len) return false;
+for (uint8_t i = 0; i < len; i++) buf[i] = Wire.read();
+return true;
+}
+
+void initImu() {
+uint8_t id = 0;
+if (!imuRead(0x75, &id, 1) || id != 0x68) return; // WHO_AM_I
+if (!imuWrite(0x6B, 0x00)) return; // PWR_MGMT_1: スリープ解除
+delay(100); // ジャイロの起動待ち
+imuPresent = true;
+}
+
+int16_t toInt16(const uint8_t *p) {
+return (int16_t)(((uint16_t)p[0] << 8) | p[1]);
+}
+
+// 相補フィルタ: posture.cpp の accel_tilt / ComplementaryFilter::update と同じ
+// (Arduino ビルドは PC 側モジュールをリンクできないためここに写している)
+// 機体座標は x 前, y 左, z 上。センサは軸を揃えて搭載する (docs/POSTURE.md)
+void updatePosture() {
+static unsigned long lastRead = 0;
+static unsigned long lastSample = 0;
+unsigned long now = millis();
+if (!imuPresent || now - lastRead < UPDATE_MS) return;
+lastRead = now;
+
+uint8_t b[14]; // accel xyz, temp, gyro xyz (各 2 バイト)
+if (!imuRead(0x3B, b, sizeof(b))) return; // 失敗したサンプルは使わない
+float ax = toInt16(b) / ACCEL_LSB_PER_G;
+float ay = toInt16(b + 2) / ACCEL_LSB_PER_G;
+float az = toInt16(b + 4) / ACCEL_LSB_PER_G;
+// 全軸ゼロは実測ではあり得ない (センサが再起動してスリープ中など)
+if (ax == 0.0 && ay == 0.0 && az == 0.0) return;
+float rollRate = toInt16(b + 8) / GYRO_LSB_PER_DPS; // gx
+float pitchRate = toInt16(b + 10) / GYRO_LSB_PER_DPS; // gy
+
+float dt = (now - lastSample) / 1000.0;
+if (dt > 0.1) dt = UPDATE_MS / 1000.0; // 初回や欠落後は公称周期を使う
+lastSample = now;
+
+float accelPitch = atan2(-ax, sqrt(ay * ay + az * az)) * 180.0 / PI;
+float accelRoll = atan2(ay, az) * 180.0 / PI;
+pitchDeg = FILTER_ALPHA * (pitchDeg + pitchRate * dt) + (1.0 - FILTER_ALPHA) * accelPitch;
+rollDeg = FILTER_ALPHA * (rollDeg + rollRate * dt) + (1.0 - FILTER_ALPHA) * accelRoll;
+postureFresh = true;
+}
+
+void logPosture() {
+static unsigned long lastLog = 0;
+unsigned long now = millis();
+if (!postureLogging || !postureFresh || now - lastLog < LOG_MS) return;
+lastLog = now;
+postureFresh = false; // 読めていない間は古い値を出力しない
+Serial.print("P ");
+Serial.print(pitchDeg);
+Serial.print(" R ");
+Serial.println(rollDeg);
+}
+
 // ===================== シリアル校正モード =====================
 bool gaitRunning = false; // 起動時は歩行しない (安全のため)
 
@@ -129,7 +218,7 @@ for (int ch = 0; ch < 8; ch++) setServoAngle(ch, SERVO_CENTER);
 }
 
 void printHelp() {
-Serial.println("cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, ?=help");
+Serial.println("cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, p=posture log on/off, ?=help");
 }
 
 char cmdBuf[32];
@@ -146,6 +235,11 @@ gaitRunning = false;
 setServoAngle(ch, deg);
 Serial.println("set");
 } else { Serial.println("usage: s <ch 0-7> <deg>"); }
+}
+else if (line[0] == 'p') {
+if (!imuPresent) { Serial.println("no imu"); return; }
+postureLogging = !postureLogging;
+Serial.println(postureLogging ? "log on" : "log off");
 }
 else if (line[0] == '?') { printHelp(); }
 }
@@ -164,14 +258,20 @@ cmdBuf[cmdLen++] = c;
 void setup() {
 Serial.begin(9600);
 Wire.begin();
+#if defined(WIRE_HAS_TIMEOUT)
+Wire.setWireTimeout(25000, true); // バス異常で停止し続けないようにする
+#endif
 pwm.begin();
 pwm.setPWMFreq(PWM_FREQ);
 setNeutralPose();
+initImu();
 printHelp();
 }
 
 void loop() {
 pollSerial();
+updatePosture(); // 歩行中でなくても推定を続ける
+logPosture();
 if (!gaitRunning) return;
 static unsigned long last = 0;
 unsigned long now = millis();
