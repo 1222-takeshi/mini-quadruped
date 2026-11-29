@@ -5,7 +5,7 @@ LIB_SRC := leg_ik.cpp gait.cpp posture.cpp
 LIB_OBJ := $(LIB_SRC:.cpp=.o)
 TEST_BIN := tests/test_main
 
-.PHONY: all test clean check-params stability sweep
+.PHONY: all test clean check-params stability sweep turn
 
 all: $(TEST_BIN)
 
@@ -32,5 +32,9 @@ sweep: tools/gait_sweep.cpp $(LIB_SRC)
 	$(CXX) $(CXXFLAGS) $^ -o tools/gait_sweep
 	./tools/gait_sweep
 
+turn: tools/turn_check.cpp $(LIB_SRC)
+	$(CXX) $(CXXFLAGS) $^ -o tools/turn_check
+	./tools/turn_check
+
 clean:
-	rm -f $(LIB_OBJ) tests/test_main.o $(TEST_BIN) tools/stability_check tools/gait_sweep
+	rm -f $(LIB_OBJ) tests/test_main.o $(TEST_BIN) tools/stability_check tools/gait_sweep tools/turn_check
