@@ -10,3 +10,4 @@ cad/out/
 !docs/**/*.stl
 tools/stability_check
 /software/tools/gait_sweep
+/software/tools/turn_check
