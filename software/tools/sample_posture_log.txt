@@ -1,0 +1,16 @@
+cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, p=posture log on/off, ?=help
+log on
+P 1.00 R -2.00
+P -1.00 R 2.00
+P 2.00 R -4.00
+P -2.00 R 4.00
+P 3.00 R -6.00
+P -3.00 R 6.00
+gait on
+P 1.00 R 2.00
+P -1.00 R -2.00
+P 2.00 R 4.00
+P -2.00 R -4.00
+P 3.00 R 6.00
+P -3.00 R -6.00
+log off
