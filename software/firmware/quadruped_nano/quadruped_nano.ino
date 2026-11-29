@@ -10,6 +10,7 @@
 * シリアルコマンド (9600 bps, 改行終端): 起動時は歩行せず中立姿勢で保持する。
 *   n = 中立姿勢, c = 全サーボ raw 90°, s <ch> <deg> = 個別サーボ指定,
 *   g = 歩行の開始/停止トグル, p = 姿勢ログの開始/停止トグル,
+*   u <stride> <duty> <turn> = 歩容パラメータ変更 (再起動で既定値に戻る),
 *   ? = ヘルプ表示。校正手順は docs/BRINGUP.md。
 *
 * 依存ライブラリ: Adafruit PWM Servo Driver Library
@@ -64,6 +65,11 @@ const float FILTER_ALPHA = 0.98; // posture.hpp の ComplementaryFilter と同�
 const unsigned long LOG_MS = 200; // 姿勢ログの出力間隔 [ms]
 
 // ===================== 実装 =====================
+// 実行時の歩容パラメータ (u コマンドで変更。起動時は上の既定値)
+float gaitStride = STRIDE;
+float gaitDuty = DUTY;
+float gaitTurn = TURN;
+
 Adafruit_PWMServoDriver pwm = Adafruit_PWMServoDriver(0x40);
 
 void setServoAngle(int ch, float deg) {
@@ -81,11 +87,11 @@ void footPosition(float phase, float stride, float &x, float &z) {
 float u = phase - floor(phase);
 float half = stride / 2.0;
 float lift;
-if (u < DUTY) {
-x = half - stride * (u / DUTY);
+if (u < gaitDuty) {
+x = half - stride * (u / gaitDuty);
 lift = 0.0;
 } else {
-float v = (u - DUTY) / (1.0 - DUTY);
+float v = (u - gaitDuty) / (1.0 - gaitDuty);
 x = -half * cos(PI * v);
 lift = STEP_HEIGHT * sin(PI * v);
 }
@@ -111,7 +117,7 @@ a2deg = a2 * 180.0 / PI;
 void updateLeg(int leg, float basePhase) {
 float x, z, a1, a2;
 bool right = (leg == 1 || leg == 3); // FR, RR
-float stride = STRIDE * (right ? (1.0 + TURN) : (1.0 - TURN));
+float stride = gaitStride * (right ? (1.0 + gaitTurn) : (1.0 - gaitTurn));
 footPosition(basePhase + PHASE_OFFSET[leg], stride, x, z);
 inverseKinematics(x, z, a1, a2);
 float hip = SERVO_CENTER + HIP_DIR[leg] * a1 + HIP_OFFSET[leg];
@@ -218,11 +224,41 @@ for (int ch = 0; ch < 8; ch++) setServoAngle(ch, SERVO_CENTER);
 }
 
 void printHelp() {
-Serial.println("cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, p=posture log on/off, ?=help");
+Serial.println("cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, p=posture log on/off, u <stride> <duty> <turn>=gait params, ?=help");
+}
+
+// 空白で区切られた数値を 1 つ読み、[lo, hi] 内なら true。p は読んだ分だけ進む
+// (AVR の sscanf は標準では %f に対応しないため strtod を使う)
+bool parseInRange(const char *&p, float lo, float hi, float &out) {
+if (*p != ' ') return false;
+char *end;
+out = strtod(p, &end);
+if (end == p) return false;
+p = end;
+return out >= lo && out <= hi; // NaN もここで弾かれる
+}
+
+void printGaitUsage() {
+Serial.println("usage: u <stride 10-60> <duty 0.4-0.75> <turn -0.6..0.6>");
+}
+
+// args は "u" より後ろ。3 つとも正しいときだけ反映する
+void setGaitParams(const char *args) {
+float stride, duty, turn;
+bool ok = parseInRange(args, 10.0f, 60.0f, stride) &&
+parseInRange(args, 0.4f, 0.75f, duty) &&
+parseInRange(args, -0.6f, 0.6f, turn);
+while (ok && *args == ' ') args++;
+if (!ok || *args != '\0') { printGaitUsage(); return; }
+gaitStride = stride;
+gaitDuty = duty;
+gaitTurn = turn;
+Serial.println("ok");
 }
 
 char cmdBuf[32];
 int cmdLen = 0;
+bool cmdTruncated = false; // 行がバッファに収まらなかった
 
 void runCommand(char *line) {
 if (line[0] == 'n') { gaitRunning = false; setNeutralPose(); Serial.println("neutral"); }
@@ -241,6 +277,7 @@ if (!imuPresent) { Serial.println("no imu"); return; }
 postureLogging = !postureLogging;
 Serial.println(postureLogging ? "log on" : "log off");
 }
+else if (line[0] == 'u') { setGaitParams(line + 1); }
 else if (line[0] == '?') { printHelp(); }
 }
 
@@ -248,9 +285,18 @@ void pollSerial() {
 while (Serial.available() > 0) {
 char c = (char)Serial.read();
 if (c == '\n' || c == '\r') {
-if (cmdLen > 0) { cmdBuf[cmdLen] = '\0'; runCommand(cmdBuf); cmdLen = 0; }
+if (cmdLen > 0) {
+cmdBuf[cmdLen] = '\0';
+// 切り詰められた u は途中の値を反映しないよう拒否する
+if (cmdTruncated && cmdBuf[0] == 'u') printGaitUsage();
+else runCommand(cmdBuf);
+cmdLen = 0;
+cmdTruncated = false;
+}
 } else if (cmdLen < (int)sizeof(cmdBuf) - 1) {
 cmdBuf[cmdLen++] = c;
+} else {
+cmdTruncated = true;
 }
 }
 }
