@@ -104,8 +104,9 @@ decks = {
 
 # 1) foot placement validation + 2) interference, over the cycle
 worst = {}
-for step in range(8):
-    base = step / 8.0
+pose_count = 16
+for step in range(pose_count):
+    base = step / pose_count
     legs = []
     for j in range(4):
         x, z = foot_xz(base + PHASE[j])
@@ -138,6 +139,6 @@ for step in range(8):
 for key, v in sorted(worst.items(), key=str):
     check(False, f"interference {key}: {v:.0f} mm^3")
 check(not worst, "no leg/deck or leg/leg interference over the trot cycle "
-      f"(8 poses, worst list has {len(worst)} entries)")
+      f"({pose_count} poses, worst list has {len(worst)} entries)")
 print("Result:", "ALL PASS" if fail == 0 else f"{fail} FAILURES")
 sys.exit(1 if fail else 0)

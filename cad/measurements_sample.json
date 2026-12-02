@@ -5,7 +5,12 @@
   "flange_hole_spacing": 28.0,
   "flange_hole_diameter": 2.0,
   "horn_hole_pitch_diameter": 14.0,
+  "servo_plug_height": 9.0,
   "battery_l": 75.0,
   "battery_w": 35.0,
-  "battery_h": 20.0
+  "battery_h": 20.0,
+  "pca9685_l": 62.5,
+  "pca9685_w": 25.4,
+  "nano_l": 43.0,
+  "nano_w": 18.0
 }

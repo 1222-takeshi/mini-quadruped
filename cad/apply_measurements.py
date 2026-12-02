@@ -25,9 +25,14 @@ RANGES = {
     "flange_hole_spacing": (20.0, 40.0),
     "flange_hole_diameter": (1.0, 5.0),
     "horn_hole_pitch_diameter": (5.0, 25.0),
+    "servo_plug_height": (3.0, 15.0),
     "battery_l": (20.0, 120.0),
     "battery_w": (20.0, 120.0),
     "battery_h": (20.0, 120.0),
+    "pca9685_l": (10.0, 120.0),
+    "pca9685_w": (10.0, 120.0),
+    "nano_l": (10.0, 120.0),
+    "nano_w": (10.0, 120.0),
 }
 
 # JSON keys mapped to existing constants in cad/make_parts.py.
