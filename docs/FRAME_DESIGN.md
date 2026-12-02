@@ -118,12 +118,17 @@ not print strength, is the design limit (`docs/PLAN.md`).
 
 Record in this file when the MG90S parts arrive, then regenerate:
 
-- [ ] Servo body L x W x H (3 samples, worst case)
+Use the worst case for each servo dimension across the three measured samples,
+taking the largest dimension where a pocket must clear the body.
+
+- [ ] Servo body L x W x H
 - [ ] Flange: ear-to-ear length, hole spacing, hole diameter
 - [ ] Horn: type shipped, hole pitch circle, hole diameter, spline
 - [ ] Servo lead length and connector type
+- [ ] Servo plug height when fitted to the PCA9685 header
 - [ ] 2S battery pack L x W x H and lead/connector type
 - [ ] PCA9685 and Nano board dimensions and hole positions
+- [ ] PCA9685 and Nano mounting-hole spacing
 
 ## Revision plan
 
