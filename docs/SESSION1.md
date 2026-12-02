@@ -6,6 +6,8 @@ First hands-on hardware session runbook (Issue #38). Brings newly arrived parts 
 
 **Actor tags:** `[user]` = physical bench action; `[pm]` = host commands, code edits, and issue logging.
 
+**Inventory premise (user decision, 2026-12-02):** parts listed in the inventory ledger are treated as ownership-confirmed. The PCA9685 (2 units in the ledger) and the Nano clone (10 units) are therefore on hand by premise - this runbook does not verify their existence. Pick one unit of each, note which units were used on the session issue, and spend the session on the wiring and assembly checks below.
+
 **Before starting — have on the desk:**
 - Parts: 10x MG90S servos (8 active + 2 spares) with horns and screws, Arduino Nano (clone) + USB cable, PCA9685 16ch board, 2S LiPo pack + UBEC (5–6 V) + jumper leads.
 - Tools: servo tester, digital calipers/ruler, small Phillips screwdriver, stand or block (tall enough to hold the robot with feet clear of the desk), printed CAD v1 frame + M3 fasteners per [ASSEMBLY.md](ASSEMBLY.md) (for Sections 2–3).
