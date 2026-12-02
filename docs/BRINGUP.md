@@ -23,6 +23,48 @@ this file (or copy them into the issue) as each step is done.
 - Keep the battery disconnected while wiring. LiPo handling per the
   pack maker's instructions; never leave a charging pack unattended.
 
+### Wiring diagram
+
+```text
+POWER - SERVO RAIL (separate from Nano power)
+  [2S LiPo +]        --(7.4 V nom)--------------> [UBEC IN+]
+  [2S LiPo -]        --(battery negative)-------> [UBEC IN-] -> COMMON GND
+  [UBEC OUT+]        --(5-6 V servo rail)-------> [PCA9685 V+ screw terminal]
+  [UBEC OUT-]        --(servo rail return)------> [PCA9685 GND] -> COMMON GND
+  [PCA9685 ch 0..7]  --(SIG / V+ / GND)---------> 8x MG90S servos
+    ch0/1: FL hip/knee  ch2/3: FR hip/knee  ch4/5: RL hip/knee  ch6/7: RR hip/knee
+
+POWER - LOGIC (Nano NEVER from servo rail V+; servos NEVER from Nano 5V)
+  [USB (bring-up) OR own regulated feed] -------> [Nano USB / VIN]
+  [Nano 5V]          --(5 V logic only)---------> [PCA9685 VCC] (do not bridge V+)
+  [Nano 5V*]         --(IMU logic, if fitted)---> [MPU-6050 VCC]
+
+COMMON GROUND (one ground joining battery, UBEC, PCA9685, and Nano)
+  [2S LiPo -] ---+--- [UBEC IN- / OUT- (GND)]
+                 +--- [PCA9685 GND]
+                 +--- [Nano GND]
+                 +--- [MPU-6050 GND]  (if fitted)
+
+I2C BUS (keep leads short and clear of the servo bundle)
+  [Nano A4 (SDA)]    --(I2C SDA)---+------------> [PCA9685 SDA]  (0x40, A0-A5 open)
+                                   +------------> [MPU-6050 SDA] (0x68, if fitted)
+  [Nano A5 (SCL)]    --(I2C SCL)---+------------> [PCA9685 SCL]  (0x40)
+                                   +------------> [MPU-6050 SCL] (0x68, if fitted)
+  [MPU-6050 AD0]     --(addr select)------------> COMMON GND     (0x68, if fitted)
+
+* MPU-6050: verify the breakout has an onboard 3.3 V regulator before feeding 5 V;
+  bare 3.3 V parts need 3.3 V power and level shifting (see docs/POSTURE.md).
+```
+
+### Record at build time
+
+| Item | Value |
+|---|---|
+| UBEC model and rated current | |
+| PCA9685 board revision | |
+| Servo-rail connector type | |
+| Servo-rail wire gauge / length | |
+
 ## Stage A - Nano firmware bring-up (Issue #3)
 
 Toolchain (command line, no IDE required):
@@ -78,20 +120,39 @@ frame but the robot suspended:
    set that joint's direction to -1; then set the offset so the
    commanded pose matches the model pose.
 4. Sweep the joint +/-20 deg around neutral and confirm the motion
-   direction and smoothness, then record the values in the table.
+   direction and smoothness, then record the values and observed
+   safe min/max angle range in the table.
 5. Enter the final values in BOTH places that must stay in sync:
    `software/gait.hpp` (`GaitConfig`) and
    `software/firmware/quadruped_nano/quadruped_nano.ino`. Re-run `make test` after
    editing the C++ config.
+6. Post-calibration cross-check (robot still on the stand, feet free):
+   after flashing the calibrated values, command the boot neutral pose
+   (`n` or reset), then start gait (`g`) and sweep `u <stride> <duty> <turn>`
+   across the firmware's allowed ranges (`stride` 10-60, `duty` 0.4-0.75,
+   `turn` -0.6..0.6). Confirm every servo command stays inside that
+   servo's calibrated safe range recorded in the table below (no stop
+   hit, binding, or continuous buzz). Only after this passes, proceed to
+   the Stage C floor test.
 
 Recording table (initial values: dir +1, hip offset 0, knee -25):
 
-| Leg | Hip dir | Hip offset | Knee dir | Knee offset | Checked |
-|---|---|---|---|---|---|
-| FL | | | | | |
-| FR | | | | | |
-| RL | | | | | |
-| RR | | | | | |
+| Leg | Hip dir | Hip offset | Knee dir | Knee offset | Hip safe (deg) | Knee safe (deg) | Checked |
+|---|---|---|---|---|---|---|---|
+| FL | | | | | | | |
+| FR | | | | | | | |
+| RL | | | | | | | |
+| RR | | | | | | | |
+
+Tuning log line format (`u` parameters reset to compiled defaults on
+reboot, so always note whether a check was before or after a reboot):
+
+```text
+YYYY-MM-DD | u <stride> <duty> <turn> | <pose or check> | <before-reboot|after-reboot> | <notes>
+```
+
+Example:
+`2026-12-02 | u 36 0.50 0.00 | boot neutral + u sweep on stand | after-reboot | all 8 joints inside safe range`
 
 Acceptance (Issue #4): with legs attached, the commanded neutral
 pose matches the reference pose on all four legs.
@@ -108,11 +169,20 @@ Keep the firmware's slow default cycle (1600 ms) for all first runs.
 2. Standing on the floor, power on, gait paused at neutral:
    - [ ] Robot stands level without legs splaying or collapsing
    - [ ] Battery/UBEC wiring is not pinched by any leg sweep
+   - [ ] Record the first-stand servo-rail check in the table below
 3. First steps on the floor:
    - [ ] Continuous trot for at least 10 s (acceptance), record
          distance and any veer for Issue #6
    - [ ] Stop conditions: servo stall, frame crack, repeated Nano
          reset, battery or UBEC hot to the touch
+
+First-stand power check (recorded here because the unloaded Stage A
+check cannot show the stand-up current margin):
+
+| Item | Value |
+|---|---|
+| Servo-rail (V+) minimum voltage measured during first stand | |
+| Reset or jitter observed under load (yes/no + note) | |
 
 Observation log (one row per run):
 
