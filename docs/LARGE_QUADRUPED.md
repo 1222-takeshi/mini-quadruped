@@ -145,10 +145,17 @@ The working premise is a **12 V servo bus**.
 
 | Requirement | Assumption |
 |---|---|
-| Software | Runs ROS 2 and gait control, with headroom for camera processing |
+| Processing content | ROS 2 plus the gait-control and servo-telemetry loop (section 4, 100 Hz class), state estimation from the IMU and servo feedback, and camera processing with headroom. Learning-model inference (VLA class) is NOT a base requirement - it belongs to the high-performance PC class below, as a future option. |
 | Power | 25 W average or less (about a quarter of the 100 W illustration above) |
 | Mass | 0.8 kg or less, including its mount and cooling |
 | Size | Within 160 x 120 x 60 mm |
+
+These assumptions fit the light and standard PC classes in section 5.
+The high-performance class (AGX Orin / Thor class) breaks both the
+25 W power assumption and, with carrier board and cooling, likely the
+0.8 kg / size envelope as well: choosing it reopens the mount design,
+the cooling path, and the battery and runtime figures in section 3.
+That is a recorded design trade-off, not an oversight.
 
 The body reserves a **parameterised mounting area** (length, width,
 height, hole pattern, mass) near the centre of mass. This document does
@@ -156,7 +163,13 @@ not define PC classes: the common-base track owns the PC class framework
 (light/standard/high-performance), and PC-inclusive totals are added
 once it lands.
 
-## 5. Rough cost, excluding the onboard PC
+## 5. Rough cost
+
+Presented in the common format for the large versions: the parts side
+(excluding the onboard PC) plus the onboard PC by class, so totals can
+be compared across robots and classes. The PC classes are the
+common-base track's framework (principal report, 2026-12-04); this
+document references them and does not define its own.
 
 | Block | Range, JPY (estimate) | Assumption |
 |---|---|---|
@@ -169,8 +182,20 @@ once it lands.
 | **Total** | **218,000-575,000 (estimate)** | Excludes onboard PC, camera, tools, spare servos, labour |
 
 With Dynamixel X-class servos instead, the servo block becomes about
-720,000-1,080,000 and the total about 758,000-1,235,000 (both
+720,000-1,080,000 and the parts side about 758,000-1,235,000 (both
 estimates). Servos dominate either way.
+
+### PC-inclusive totals by class
+
+PC prices are the common-base framework's estimates (principal report
+section 26, 2026-12-04; memory-market prices move, re-check at
+selection time). Parts side: 218,000-575,000 from the table above.
+
+| PC class | PC price (estimate) | PC-inclusive total (estimate) | What the class buys |
+|---|---|---|---|
+| Light (Pi class) | 20,000-35,000 (0 if a unit on hand is reused) | **238,000-610,000** (218,000-575,000 if reused) | Control, telemetry and basic camera processing; estimation kept light |
+| Standard (Jetson Orin Nano Super class) | 45,000-90,000 | **263,000-665,000** | Camera recognition and visual state estimation on board |
+| High-performance (AGX Orin / Thor class) | 300,000-550,000 | **518,000-1,125,000** | Learning-model (VLA class) inference on board; reopens power, mass and cooling per section 4 |
 
 Rough mass check (estimate): servos 2.0 kg, frame 1.5-3.0 kg, battery
 and power 0.5-1.0 kg, PC 0.8 kg or less, wiring and electronics
