@@ -29,3 +29,14 @@ merge.
 
 - [ ] Gait parameter tuning (stride, step height, period)
 - [ ] Optional: MPU-6050 posture sensing and stabilization evaluation
+
+## M5 - Large quadruped concept
+
+The goal-form quadruped paired with this study machine (user direction
+2026-12-04: every robot line is designed as a small study version plus a
+large goal version).
+
+- [x] Concept and rough design: [docs/LARGE_QUADRUPED.md](docs/LARGE_QUADRUPED.md)
+  (issue #51)
+- [ ] Detailed design (after the concept is reviewed and the common-base
+  PC class framework lands)
