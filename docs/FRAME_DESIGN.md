@@ -114,6 +114,13 @@ not print strength, is the design limit (`docs/PLAN.md`).
   and brackets; decks flat on the bed; links printed on their side so
   layer lines do not cross the bending direction.
 
+### Fusion 360
+
+A Fusion 360 port of the frame lives in `cad/fusion360/` (see its
+README). Its parameter block is kept in step with `cad/make_parts.py`:
+change both together. The README also lists where the script's holes
+differ from the current CadQuery solids.
+
 ## Measurements on arrival (before CAD v1)
 
 Record in this file when the MG90S parts arrive, then regenerate:
