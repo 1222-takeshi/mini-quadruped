@@ -59,7 +59,7 @@ Resolve these in `make_parts.py` before printing from its output.
 - MG90S x8 + 2 spares: pending group order.
 - Arduino Nano (clone) and PCA9685: from the inventory ledger
   (ownership confirmed per user decision 2026-12-02).
-- 2S LiPo + UBEC: already the fixed power design.
+- 2S Li-Ion + UBEC: already the fixed power design.
 
 ## Fabrication
 

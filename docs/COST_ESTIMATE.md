@@ -14,7 +14,7 @@ proposal - purchasing stays subject to approval.
 | Arduino Nano (clone) | 1 | Inventory ledger | 0 | **0** | 10 units in the ledger; ownership confirmed per the 2026-12-02 premise. (If bought new: about 800, estimate, AliExpress.) |
 | PCA9685 16ch PWM board | 1 | Inventory ledger | 0 | **0** | 2 units in the ledger. The cart also holds 1 spare at 586 - with the ledger premise it can be dropped from the cart (saves 586). (New price reference: 586, recorded cart price.) |
 | MPU-6050 module (optional, issue #7) | 1 | Inventory ledger | 0 | **0** | 5 units in the ledger. (If bought new: about 500, estimate.) |
-| 2S LiPo pack + UBEC | 1 set | On hand (fixed power design) | 0 | **0** | User-confirmed in-stock power set, 2026-11-07. (If bought new: about 3,000 + 1,000, estimates.) |
+| 2S Li-Ion (7.4 V) pack + UBEC | 1 set | On hand (fixed power design) | 0 | **0** | User-confirmed in-stock power set, 2026-11-07. (If bought new: about 3,000 + 1,000, estimates.) |
 | Servo tester | 1 | AliExpress cart | 242 | **242** | Recorded cart price. Shared tool - also used by the arm project's bench checks; counted here in full so this robot's number is not understated. |
 | Frame parts (printed) | 22 parts | See section 2 | - | **about 500** (home) | Decks x2, brackets x8, upper links x4, lower links x4, spacers x4. |
 | M3 fasteners, jumper wires, small consumables | 1 lot | On hand / consumables | - | **500-1,000** (estimate) | Servo horns and servo screws ship with the servos. Partly likely on hand already; counted as consumables to be safe. |
@@ -64,7 +64,7 @@ brims, priming and a failed part or two, filament use is about
 | Nano clone (estimate) | about 800 |
 | PCA9685 (cart reference) | 586 |
 | MPU-6050 (estimate) | about 500 |
-| 2S LiPo + UBEC (estimates) | about 4,000 |
+| 2S Li-Ion + UBEC (estimates) | about 4,000 |
 | **Total, home-printed frame** | **about 9,500-10,000** |
 | Same, with the frame outsourced instead | about 19,000-29,000 (estimate) |
 

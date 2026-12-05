@@ -9,7 +9,7 @@ First hands-on hardware session runbook (Issue #38). Brings newly arrived parts 
 **Inventory premise (user decision, 2026-12-02):** parts listed in the inventory ledger are treated as ownership-confirmed. The PCA9685 (2 units in the ledger) and the Nano clone (10 units) are therefore on hand by premise - this runbook does not verify their existence. Pick one unit of each, note which units were used on the session issue, and spend the session on the wiring and assembly checks below.
 
 **Before starting — have on the desk:**
-- Parts: 10x MG90S servos (8 active + 2 spares) with horns and screws, Arduino Nano (clone) + USB cable, PCA9685 16ch board, 2S LiPo pack + UBEC (5–6 V) + jumper leads.
+- Parts: 10x MG90S servos (8 active + 2 spares) with horns and screws, Arduino Nano (clone) + USB cable (mini-B, per the user's confirmation 2026-12-05), PCA9685 16ch board, 2S Li-Ion (7.4 V) pack + UBEC (5–6 V) + jumper leads.
 - Tools: servo tester, digital calipers/ruler, small Phillips screwdriver, stand or block (tall enough to hold the robot with feet clear of the desk), printed CAD v1 frame + M3 fasteners per [ASSEMBLY.md](ASSEMBLY.md) (for Sections 2–3).
 - Host: PC with `arduino-cli`, a 9600 bps serial terminal, and this repo checked out.
 - Power rules: follow [BRINGUP.md](BRINGUP.md#power-and-safety-rules-all-stages) throughout — **never** power servos from the Nano 5 V pin or USB; tie Nano, PCA9685 logic, and UBEC grounds together; keep the battery disconnected while wiring.
@@ -27,7 +27,7 @@ Verify parts and take measurements before printing CAD v1 or wiring power.
 - [ ] `[pm]` Log the measured values in [FRAME_DESIGN.md](FRAME_DESIGN.md#measurements-on-arrival-before-cad-v1) so CAD v1 can be regenerated and printed per [ASSEMBLY.md](ASSEMBLY.md) before Section 2.
 
 **Stop conditions (Section 0):**
-- Smell, heat, or a damaged/swollen LiPo pack — stop, disconnect power immediately, and record on the issue.
+- Smell, heat, or a damaged/swollen battery pack — stop, disconnect power immediately, and record on the issue.
 - Fewer than 8 healthy servos, missing horns/screws, or servo buzz that does not stop during unloaded tester sweeps — stop, set aside faulty units, and log on the issue before assembly.
 - Brown-out resets on the servo tester supply — stop, disconnect supply, and check the power source before continuing.
 
@@ -45,10 +45,10 @@ Ordered checklist for [BRINGUP.md Stage A](BRINGUP.md#stage-a---nano-firmware-br
   ```
   If upload fails with sync errors on a Nano clone, retry with `--fqbn arduino:avr:nano:cpu=atmega328old`.
 - [ ] `[pm]` Record the working port and bootloader variant in [BRINGUP.md Stage A](BRINGUP.md#stage-a---nano-firmware-bring-up-issue-3).
-- [ ] `[user]` Disconnect USB. Wire I2C (`A4` SDA, `A5` SCL), logic power (`5V` -> PCA9685 `VCC`), and common `GND` between Nano, PCA9685, and UBEC output. Wire UBEC output (5–6 V) to PCA9685 `V+` terminal. Keep the 2S LiPo disconnected until wiring is double-checked.
+- [ ] `[user]` Disconnect USB. Wire I2C (`A4` SDA, `A5` SCL), logic power (`5V` -> PCA9685 `VCC`), and common `GND` between Nano, PCA9685, and UBEC output. Wire UBEC output (5–6 V) to PCA9685 `V+` terminal. Keep the 2S Li-Ion disconnected until wiring is double-checked.
 - [ ] `[user]` Reconnect Nano USB (battery still disconnected) for logic-only I2C verification.
 - [ ] `[pm]` Confirm the PCA9685 responds at `0x40` on I2C (I2C scanner sketch, then re-flash `quadruped_nano`).
-- [ ] `[user]` Plug **one** test MG90S into channel 0, verify polarity, then connect the 2S LiPo to the UBEC.
+- [ ] `[user]` Plug **one** test MG90S into channel 0, verify polarity, then connect the 2S Li-Ion to the UBEC.
 - [ ] `[pm]` Open serial monitor at **9600 bps, newline-terminated** (`\n` or `\r`) and verify startup + commands from `quadruped_nano.ino`:
   - On power-up/reset: robot holds neutral pose (does not walk) and prints the help line.
   - `?` -> prints `cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, p=posture log on/off, ?=help`.
@@ -97,8 +97,8 @@ Repeat the following in session order for each leg — **FL** (hip ch 0, knee ch
 
 Static standing check with all legs attached and calibrated (end of Session 1; walking begins in [BRINGUP.md Stage C](BRINGUP.md#stage-c---bench-gait-test-and-first-steps-issue-5)).
 
-- [ ] `[user]` Complete final dry-fit check per [ASSEMBLY.md](ASSEMBLY.md#dry-fit-acceptance-issue-2): decks closed without pressing the 2S LiPo, all servo/UBEC leads routed clear of leg sweeps.
-- [ ] `[user]` Place the assembled robot on the stand/block (feet clear of the desk) and connect the 2S LiPo to the UBEC (plus USB if monitoring serial).
+- [ ] `[user]` Complete final dry-fit check per [ASSEMBLY.md](ASSEMBLY.md#dry-fit-acceptance-issue-2): decks closed without pressing the 2S Li-Ion, all servo/UBEC leads routed clear of leg sweeps.
+- [ ] `[user]` Place the assembled robot on the stand/block (feet clear of the desk) and connect the 2S Li-Ion to the UBEC (plus USB if monitoring serial).
 - [ ] `[pm]` Confirm boot holds neutral pose (send `n` to re-verify; do **not** send `g`).
 - [ ] `[user]` Inspect all four legs in the air: symmetric neutral pose, no jitter, no continuous buzz.
 - [ ] `[user]` Slowly lower the robot off the stand/block onto a flat surface while keeping hands ready to catch it.
@@ -106,7 +106,7 @@ Static standing check with all legs attached and calibrated (end of Session 1; w
   - Body stands level without legs splaying, sagging, or collapsing.
   - No continuous servo buzz under load and no Nano resets.
   - Battery, UBEC, and servos stay cool to the touch; no leads pinched.
-- [ ] `[user]` Take top/side/front photos of the standing robot for the build record, then disconnect the 2S LiPo battery and USB cable.
+- [ ] `[user]` Take top/side/front photos of the standing robot for the build record, then disconnect the 2S Li-Ion battery and USB cable.
 - [ ] `[pm]` Confirm end-of-session state (battery disconnected and stored safely) and post calibration tables, USB/bootloader notes, photos, and pass/fail results to Issues #2, #3, #4, and #38.
 
 **Stop conditions (Section 3):**
