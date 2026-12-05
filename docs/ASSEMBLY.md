@@ -30,7 +30,7 @@ any failed prints in the issue.
 - M3 screws/nuts for deck spacers and bracket mounting (lengths:
   10 mm for brackets, 35 mm or standoffs for the deck gap) -
   confirm against stock before printing day
-- PCA9685, Arduino Nano (clone), 2S LiPo pack, UBEC, wiring
+- PCA9685, Arduino Nano (clone), 2S Li-Ion pack, UBEC, wiring
 - Servo tester (optional, speeds up the dry-fit)
 
 ## Assembly order

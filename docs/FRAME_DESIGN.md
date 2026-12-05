@@ -25,7 +25,7 @@ before the servos arrive. Values are labelled:
 | CAD design limit per part | 140 mm per side (10 mm margin) | FIXED |
 | Servos | MG90S class, x8 (2 per leg) | FIXED |
 | Controller / driver | Arduino Nano (clone), PCA9685 16ch I2C | FIXED |
-| Power | In-stock 2S LiPo battery + UBEC (5-6 V servo rail) | FIXED (owner's stock) |
+| Power | In-stock 2S Li-Ion battery (7.4 V, confirmed by the user 2026-12-05) + UBEC (5-6 V servo rail) | FIXED (owner's stock). Pack dimensions UNCONFIRMED - the battery values in this document and in the CAD are placeholders until the real pack is measured (issue #18) |
 | Battery pack dimensions | approx. 75 x 35 x 20 mm class | ASSUMED - measure the actual pack |
 | PCA9685 board | approx. 62.5 x 25.4 mm, 4 corner holes | ASSUMED - verify against the board in hand |
 | Nano (clone) board | approx. 43 x 18 mm | ASSUMED - verify against the board in hand |

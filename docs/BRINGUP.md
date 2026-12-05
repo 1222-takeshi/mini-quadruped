@@ -8,7 +8,7 @@ this file (or copy them into the issue) as each step is done.
 
 ## Power and safety rules (all stages)
 
-- Servo power comes from the UBEC (2S LiPo input, 5-6 V output) into
+- Servo power comes from the UBEC (2S Li-Ion 7.4 V input, 5-6 V output) into
   the PCA9685 V+ terminal. **Never** power servos from the Nano's
   5 V pin or from USB.
 - Nano (USB or its own regulated input), PCA9685 logic VCC, and the
@@ -20,15 +20,15 @@ this file (or copy them into the issue) as each step is done.
 - If the Nano resets when servos move, stop: that is servo-rail
   brownout, not a software bug. Check UBEC current rating and wiring
   before continuing.
-- Keep the battery disconnected while wiring. LiPo handling per the
+- Keep the battery disconnected while wiring. Li-Ion handling per the
   pack maker's instructions; never leave a charging pack unattended.
 
 ### Wiring diagram
 
 ```text
 POWER - SERVO RAIL (separate from Nano power)
-  [2S LiPo +]        --(7.4 V nom)--------------> [UBEC IN+]
-  [2S LiPo -]        --(battery negative)-------> [UBEC IN-] -> COMMON GND
+  [2S Li-Ion +]        --(7.4 V nom)--------------> [UBEC IN+]
+  [2S Li-Ion -]        --(battery negative)-------> [UBEC IN-] -> COMMON GND
   [UBEC OUT+]        --(5-6 V servo rail)-------> [PCA9685 V+ screw terminal]
   [UBEC OUT-]        --(servo rail return)------> [PCA9685 GND] -> COMMON GND
   [PCA9685 ch 0..7]  --(SIG / V+ / GND)---------> 8x MG90S servos
@@ -40,7 +40,7 @@ POWER - LOGIC (Nano NEVER from servo rail V+; servos NEVER from Nano 5V)
   [Nano 5V*]         --(IMU logic, if fitted)---> [MPU-6050 VCC]
 
 COMMON GROUND (one ground joining battery, UBEC, PCA9685, and Nano)
-  [2S LiPo -] ---+--- [UBEC IN- / OUT- (GND)]
+  [2S Li-Ion -] ---+--- [UBEC IN- / OUT- (GND)]
                  +--- [PCA9685 GND]
                  +--- [Nano GND]
                  +--- [MPU-6050 GND]  (if fitted)
