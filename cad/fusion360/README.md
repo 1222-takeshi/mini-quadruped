@@ -9,8 +9,20 @@ been run on a real Fusion 360 install**; if it fails, record the message.
 
 1. In Fusion 360 open Utilities -> Scripts and Add-Ins.
 2. Add the `cad/fusion360/MiniQuadruped` folder as a script.
-3. Run it. All components are created around the origin and overlap;
-   toggle visibility to inspect them one at a time.
+3. Run it. The robot appears assembled (see below). The original
+   components sit around the origin, overlap and are hidden; toggle
+   visibility to inspect them one at a time.
+
+## Assembly view
+
+After building the parts, the script adds occurrences placed as in
+`cad/assembly_check.py`: 2 decks, 4 spacers, 8 servo brackets (hip and
+knee), 4 upper and 4 lower links, in the neutral stance (foot 95 mm
+directly below each hip axis; hip -33.5 deg, knee +60.8 deg). Servos and
+board reference blocks are not placed. Right-side brackets are rotated
+180 deg about X, which matches the mirrored shape because the bracket is
+symmetric top to bottom. The hidden originals still exist, so do not
+count occurrences as print quantities; use the table below.
 
 ## Components
 
