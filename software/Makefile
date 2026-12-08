@@ -5,7 +5,7 @@ LIB_SRC := leg_ik.cpp gait.cpp posture.cpp
 LIB_OBJ := $(LIB_SRC:.cpp=.o)
 TEST_BIN := tests/test_main
 
-.PHONY: all test clean check-params stability sweep turn urdf check-urdf
+.PHONY: all test clean check-params stability gait-plot sweep turn urdf check-urdf
 
 all: $(TEST_BIN)
 
@@ -28,6 +28,10 @@ stability: tools/stability_check.cpp $(LIB_SRC)
 	$(CXX) $(CXXFLAGS) $^ -o tools/stability_check
 	./tools/stability_check
 
+gait-plot: tools/gait_plot.cpp $(LIB_SRC)
+	$(CXX) $(CXXFLAGS) $^ -o tools/gait_plot
+	./tools/gait_plot
+
 sweep: tools/gait_sweep.cpp $(LIB_SRC)
 	$(CXX) $(CXXFLAGS) $^ -o tools/gait_sweep
 	./tools/gait_sweep
@@ -43,4 +47,4 @@ check-urdf:
 	python3 ../tools/check_urdf.py
 
 clean:
-	rm -f $(LIB_OBJ) tests/test_main.o $(TEST_BIN) tools/stability_check tools/gait_sweep tools/turn_check
+	rm -f $(LIB_OBJ) tests/test_main.o $(TEST_BIN) tools/stability_check tools/gait_plot tools/gait_sweep tools/turn_check

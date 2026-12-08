@@ -10,6 +10,8 @@ cad/out/
 !docs/**/*.stl
 tools/stability_check
 /software/tools/gait_sweep
+/software/tools/gait_plot
+/software/gait.svg
 /software/tools/turn_check
 !cad/fusion360/exports/*.step
 !cad/fusion360/exports/*.stl
