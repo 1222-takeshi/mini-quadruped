@@ -1,0 +1,90 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="580" viewBox="0 0 1120 580" role="img" aria-labelledby="title description">
+  <title id="title">大型四脚ロボット 構想図</title>
+  <desc id="description">膝を後方に曲げた側面図と、股関節軸と基準接地点を示す上面図。寸法と搭載枠は構想段階の概算。</desc>
+  <style>
+      svg { font-family: 'Noto Sans CJK JP', 'Yu Gothic', sans-serif; }
+      text { fill: #12283a; font-size: 15px; }
+      .title { font-size: 32px; font-weight: 700; }
+      .note { fill: #843518; font-size: 16px; font-weight: 700; }
+      .heading { font-size: 21px; font-weight: 700; }
+      .small { font-size: 13px; }
+      .panel { fill: #fff; }
+      .body { fill: #e5edf2; stroke: #536b7b; stroke-width: 2; }
+      .plate { fill: #536b7b; }
+      .pc { fill: #bcdee9; stroke: #2a697d; }
+      .bat { fill: #f5ddad; stroke: #89601f; }
+      .leg { fill: none; stroke: #176783; stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
+      .joint { fill: white; stroke: #176783; stroke-width: 2.5; }
+      .foot { fill: #176783; }
+      .footprint { fill: #eff8fb; stroke: #176783; stroke-width: 1.5; stroke-dasharray: 6 4; }
+      .axis { stroke: #7b909f; stroke-dasharray: 4 4; }
+      .dim, .ground { stroke: #536b7b; }
+      .ground { stroke-width: 2; }
+      .scale { stroke: #12283a; stroke-width: 2; }
+    </style>
+  <rect x="0" y="0" width="1120" height="580" fill="#eef3f6" />
+  <rect x="24" y="107" width="524" height="407" class="panel" />
+  <rect x="572" y="107" width="524" height="407" class="panel" />
+  <text x="24" y="48" text-anchor="start" class="title">大型四脚ロボット 構想図</text>
+  <text x="24" y="81" text-anchor="start" class="note">構想段階・寸法と搭載枠は概算・製作不可</text>
+  <text x="45" y="141" text-anchor="start" class="heading">側面図</text>
+  <text x="593" y="141" text-anchor="start" class="heading">上面図</text>
+  <text x="521" y="141" text-anchor="end" class="label">前方 →</text>
+  <text x="1069" y="141" text-anchor="end" class="label">前方 →</text>
+  <line x1="109.000" y1="171" x2="469.000" y2="171" class="dim" />
+  <line x1="109.000" y1="166" x2="109.000" y2="177" class="dim" />
+  <line x1="469.000" y1="166" x2="469.000" y2="177" class="dim" />
+  <text x="289" y="164" text-anchor="middle" class="label">胴体 500 mm 級</text>
+  <line x1="99" y1="458" x2="516" y2="458" class="ground" />
+  <line x1="47" y1="242.000" x2="47" y2="458" class="dim" />
+  <line x1="42" y1="242.000" x2="52" y2="242.000" class="dim" />
+  <line x1="42" y1="458" x2="52" y2="458" class="dim" />
+  <text x="64" y="388" text-anchor="middle" class="small">股関節高</text>
+  <text x="64" y="407" text-anchor="middle" class="small">300 mm</text>
+  <rect x="109.000" y="210.320" width="360.000" height="63.360" class="body" />
+  <rect x="109.000" y="210.320" width="360.000" height="2.880" class="plate" />
+  <rect x="109.000" y="270.800" width="360.000" height="2.880" class="plate" />
+  <rect x="260.200" y="227.600" width="115.200" height="43.200" class="pc" />
+  <text x="317.800" y="254.200" text-anchor="middle" class="small">PC</text>
+  <rect x="145.000" y="240.560" width="100.800" height="30.240" class="bat" />
+  <text x="195.400" y="260.680" text-anchor="middle" class="small">電池</text>
+  <polyline points="152.200,242.000 68.421,340.880 152.200,458" class="leg" />
+  <circle cx="152.200" cy="242.000" r="5" class="joint" />
+  <circle cx="68.421" cy="340.880" r="5" class="joint" />
+  <polyline points="425.800,242.000 342.021,340.880 425.800,458" class="leg" />
+  <circle cx="425.800" cy="242.000" r="5" class="joint" />
+  <circle cx="342.021" cy="340.880" r="5" class="joint" />
+  <text x="410" y="296" text-anchor="start" class="label">L1 180 mm</text>
+  <text x="410" y="399" text-anchor="start" class="label">L2 200 mm</text>
+  <text x="226" y="356" text-anchor="start" class="small">膝は後方へ</text>
+  <text x="105" y="484" text-anchor="start" class="small">基準立位（足先は股関節ピッチ軸の真下）</text>
+  <rect x="697.200" y="188.400" width="273.600" height="259.200" class="footprint" />
+  <rect x="654.000" y="231.600" width="360.000" height="172.800" class="body" />
+  <line x1="654.000" y1="318" x2="1014.000" y2="318" class="axis" />
+  <line x1="834" y1="188.400" x2="834" y2="447.600" class="axis" />
+  <rect x="805.200" y="274.800" width="115.200" height="86.400" class="pc" />
+  <text x="862.800" y="323" text-anchor="middle" class="small">PC</text>
+  <rect x="690.000" y="300.720" width="100.800" height="34.560" class="bat" />
+  <text x="740.400" y="323" text-anchor="middle" class="small">電池</text>
+  <line x1="697.200" y1="246.000" x2="697.200" y2="188.400" class="dim" />
+  <circle cx="697.200" cy="246.000" r="4" class="joint" />
+  <circle cx="697.200" cy="188.400" r="5" class="foot" />
+  <line x1="697.200" y1="390.000" x2="697.200" y2="447.600" class="dim" />
+  <circle cx="697.200" cy="390.000" r="4" class="joint" />
+  <circle cx="697.200" cy="447.600" r="5" class="foot" />
+  <line x1="970.800" y1="246.000" x2="970.800" y2="188.400" class="dim" />
+  <circle cx="970.800" cy="246.000" r="4" class="joint" />
+  <circle cx="970.800" cy="188.400" r="5" class="foot" />
+  <line x1="970.800" y1="390.000" x2="970.800" y2="447.600" class="dim" />
+  <circle cx="970.800" cy="390.000" r="4" class="joint" />
+  <circle cx="970.800" cy="447.600" r="5" class="foot" />
+  <text x="834" y="174" text-anchor="middle" class="label">基準接地範囲 380 × 360 mm</text>
+  <text x="834" y="220" text-anchor="middle" class="small">胴体幅 240 mm</text>
+  <text x="593" y="472" text-anchor="start" class="small">○ 外転軸  ● ピッチ軸・接地点  （中心から X ±190 / Y ±180 mm）</text>
+  <text x="593" y="495" text-anchor="start" class="small">搭載枠（長さ × 幅 × 高さ）  PC 160 × 120 × 60 / 電池 140 × 48 × 42 mm</text>
+  <line x1="26" y1="551" x2="98.000" y2="551" class="scale" />
+  <line x1="26" y1="546" x2="26" y2="556" class="scale" />
+  <line x1="98.000" y1="546" x2="98.000" y2="556" class="scale" />
+  <text x="110.000" y="556" text-anchor="start" class="small">100 mm（両図共通）</text>
+</svg>
