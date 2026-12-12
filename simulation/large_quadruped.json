@@ -1,0 +1,345 @@
+{
+  "cad_nominal": {
+    "value": {
+      "BODY_L": 500,
+      "L1": 180,
+      "L2": 200,
+      "HIP_H_NOMINAL": 300,
+      "PC_L": 160,
+      "PC_W": 120,
+      "PC_H": 60,
+      "HIP_LAT_OFF": 80
+    },
+    "unit": "mm",
+    "status": "assumption",
+    "provenance": "cad/fusion360/LargeQuadruped/LargeQuadruped.py"
+  },
+  "cad_envelopes": {
+    "value": {
+      "BODY_W": 240,
+      "BODY_GAP": 80,
+      "PLATE_T": 4,
+      "HIP_X": 190,
+      "ABD_Y": 100,
+      "HIP_Y": 180,
+      "ABD_BLOCK_X": 48,
+      "ABD_BLOCK_Z": 56,
+      "LINK_T": 10,
+      "UPPER_W": 36,
+      "LOWER_W": 30,
+      "LINK_END": 18,
+      "PIVOT_R": 6,
+      "LINK_CLEAR": 2,
+      "SERVO_L": 56,
+      "SERVO_W": 29,
+      "SERVO_H": 50,
+      "PC_X": 40,
+      "BAT_L": 140,
+      "BAT_W": 48,
+      "BAT_H": 42,
+      "BAT_X": -130
+    },
+    "unit": "mm",
+    "status": "estimate",
+    "provenance": "cad/fusion360/LargeQuadruped/LargeQuadruped.py"
+  },
+  "geometry_targets": {
+    "value": {
+      "body_length": [
+        450,
+        550
+      ],
+      "standing_height_to_body_top": [
+        350,
+        450
+      ],
+      "upper_link": [
+        170,
+        190
+      ],
+      "lower_link": [
+        190,
+        210
+      ]
+    },
+    "unit": "mm",
+    "status": "target",
+    "provenance": "docs/LARGE_QUADRUPED.md#2-target-specification-rough-targets"
+  },
+  "mass_budget": {
+    "value": {
+      "servos": [
+        1.8,
+        2.0,
+        2.1
+      ],
+      "frame": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "battery_and_power": [
+        0.55,
+        0.75,
+        1.0
+      ],
+      "pc_with_mount_and_cooling": [
+        0.5,
+        0.7,
+        0.8
+      ],
+      "wiring_and_misc": [
+        0.3,
+        0.45,
+        0.6
+      ],
+      "total_unloaded": [
+        4.65,
+        5.9,
+        7.0
+      ]
+    },
+    "unit": "kg",
+    "status": "estimate",
+    "provenance": "cad/fusion360/LargeQuadruped/README.md#mass-budget-all-figures-are-estimates"
+  },
+  "mass_goal": {
+    "value": 7,
+    "unit": "kg",
+    "status": "target",
+    "provenance": "cad/fusion360/LargeQuadruped/README.md#mass-budget-all-figures-are-estimates"
+  },
+  "mass_ceiling": {
+    "value": 9,
+    "unit": "kg",
+    "status": "assumption",
+    "provenance": "cad/fusion360/LargeQuadruped/README.md#mass-budget-all-figures-are-estimates"
+  },
+  "joint_axes": {
+    "value": {
+      "hip_abduction": "x",
+      "hip_pitch": "y",
+      "knee_pitch": "y"
+    },
+    "unit": "dimensionless",
+    "status": "assumption",
+    "provenance": "cad/fusion360/LargeQuadruped/LargeQuadruped.py"
+  },
+  "leg_count": {
+    "value": 4,
+    "unit": "count",
+    "status": "target",
+    "provenance": "docs/LARGE_QUADRUPED.md#2-target-specification-rough-targets"
+  },
+  "actuator_count": {
+    "value": 12,
+    "unit": "count",
+    "status": "target",
+    "provenance": "docs/LARGE_QUADRUPED.md#2-target-specification-rough-targets"
+  },
+  "gait": {
+    "value": "diagonal_trot",
+    "unit": "dimensionless",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md#歩容の比較結果70"
+  },
+  "stride": {
+    "value": 120,
+    "unit": "mm",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md#歩容の比較結果70"
+  },
+  "duty_cases": {
+    "value": [
+      0.5,
+      0.6,
+      0.65
+    ],
+    "unit": "ratio",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md#歩容の比較結果70"
+  },
+  "small_margin_threshold": {
+    "value": 9,
+    "unit": "mm",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md#歩容の比較結果70"
+  },
+  "stance_foot_y_offset_from_hip_pitch": {
+    "value": 0,
+    "unit": "mm",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md#歩容の比較結果70"
+  },
+  "telemetry_rate_min": {
+    "value": 100,
+    "unit": "Hz",
+    "status": "target",
+    "provenance": "docs/LARGE_QUADRUPED.md#4-compute-and-sensing"
+  },
+  "sensing": {
+    "value": [
+      "imu",
+      "servo_position",
+      "servo_load",
+      "servo_current"
+    ],
+    "unit": "dimensionless",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED.md#4-compute-and-sensing"
+  },
+  "foot_contact_sensor": {
+    "value": "optional",
+    "unit": "dimensionless",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED.md#4-compute-and-sensing"
+  },
+  "compute_workloads": {
+    "value": [
+      "ROS 2",
+      "gait and kinematics",
+      "servo command and telemetry",
+      "state estimation",
+      "camera processing"
+    ],
+    "unit": "dimensionless",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED.md#onboard-pc-requirements-as-design-assumptions"
+  },
+  "pc_average_power_max": {
+    "value": 25,
+    "unit": "W",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED.md#onboard-pc-requirements-as-design-assumptions"
+  },
+  "pc_mass_max": {
+    "value": 0.8,
+    "unit": "kg",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED.md#onboard-pc-requirements-as-design-assumptions"
+  },
+  "servo_bus_voltage": {
+    "value": 12,
+    "unit": "V",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED.md#3-servo-sizing"
+  },
+  "servo_bus_average_current": {
+    "value": [
+      5,
+      10
+    ],
+    "unit": "A",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED.md#3-servo-sizing"
+  },
+  "servo_bus_peak_current": {
+    "value": [
+      20,
+      30
+    ],
+    "unit": "A",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED.md#3-servo-sizing"
+  },
+  "cad_servo_torque_class": {
+    "value": [
+      45,
+      65
+    ],
+    "unit": "kgf*cm",
+    "status": "estimate",
+    "provenance": "cad/fusion360/LargeQuadruped/README.md#parameter-correspondence-to-docslarge_quadrupedmd"
+  },
+  "torque_sizing_masses": {
+    "value": [
+      7,
+      9
+    ],
+    "unit": "kg",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED.md#3-servo-sizing"
+  },
+  "torque_margin_factor": {
+    "value": 2,
+    "unit": "ratio",
+    "status": "assumption",
+    "provenance": "docs/LARGE_QUADRUPED.md#3-servo-sizing"
+  },
+  "torque_requirements": {
+    "value": {
+      "hip_abduction": [
+        56,
+        72
+      ],
+      "hip_pitch": [
+        42,
+        54
+      ],
+      "knee_pitch": [
+        100,
+        128
+      ]
+    },
+    "unit": "kgf*cm",
+    "status": "provisional",
+    "provenance": "docs/LARGE_QUADRUPED.md#3-servo-sizing"
+  },
+  "joint_limits": {
+    "value": null,
+    "unit": "deg",
+    "status": "unknown",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md"
+  },
+  "joint_zero_offsets": {
+    "value": null,
+    "unit": "deg",
+    "status": "unknown",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md"
+  },
+  "joint_directions": {
+    "value": null,
+    "unit": "dimensionless",
+    "status": "unknown",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md"
+  },
+  "inertias": {
+    "value": null,
+    "unit": "kg*m^2",
+    "status": "unknown",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md"
+  },
+  "compliance": {
+    "value": null,
+    "unit": "mixed",
+    "status": "unknown",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md"
+  },
+  "friction": {
+    "value": null,
+    "unit": "dimensionless",
+    "status": "unknown",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md"
+  },
+  "actuator_dynamics": {
+    "value": null,
+    "unit": "mixed",
+    "status": "unknown",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md"
+  },
+  "continuous_torque": {
+    "value": null,
+    "unit": "kgf*cm",
+    "status": "unknown",
+    "provenance": "docs/LARGE_QUADRUPED_DECISION_JA.md"
+  },
+  "concept_mass_target": {
+    "value": [
+      6,
+      9
+    ],
+    "unit": "kg",
+    "status": "target",
+    "provenance": "docs/LARGE_QUADRUPED.md#2-target-specification-rough-targets"
+  }
+}
