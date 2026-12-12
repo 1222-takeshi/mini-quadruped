@@ -22,7 +22,9 @@ def read_parameters():
         if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
             value = ast.Constant(values[value.left.id] + values[value.right.id])
         if isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple):
-            for name, number in zip(target.elts, value.elts, strict=True):
+            if len(target.elts) != len(value.elts):
+                raise ValueError("Parameter tuple assignment has mismatched lengths")
+            for name, number in zip(target.elts, value.elts):
                 values[name.id] = ast.literal_eval(number)
         elif isinstance(target, ast.Name) and isinstance(value, (ast.Constant, ast.UnaryOp)):
             number = ast.literal_eval(value)
