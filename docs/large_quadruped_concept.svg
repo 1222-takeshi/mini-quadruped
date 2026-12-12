@@ -3,7 +3,7 @@
   <title id="title">大型四脚ロボット 構想図</title>
   <desc id="description">膝を後方に曲げた側面図と、股関節軸と基準接地点を示す上面図。寸法と搭載枠は構想段階の概算。</desc>
   <style>
-      svg { background: #eef3f6; font-family: 'Noto Sans CJK JP', 'Yu Gothic', sans-serif; }
+      svg { font-family: 'Noto Sans CJK JP', 'Yu Gothic', sans-serif; }
       text { fill: #12283a; font-size: 15px; }
       .title { font-size: 32px; font-weight: 700; }
       .note { fill: #843518; font-size: 16px; font-weight: 700; }
@@ -23,6 +23,7 @@
       .ground { stroke-width: 2; }
       .scale { stroke: #12283a; stroke-width: 2; }
     </style>
+  <rect x="0" y="0" width="1120" height="580" fill="#eef3f6" />
   <rect x="24" y="107" width="524" height="407" class="panel" />
   <rect x="572" y="107" width="524" height="407" class="panel" />
   <text x="24" y="48" text-anchor="start" class="title">大型四脚ロボット 構想図</text>

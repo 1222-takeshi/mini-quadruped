@@ -64,7 +64,7 @@ def diagram(p):
         "寸法と搭載枠は構想段階の概算。"
     )
     add(svg, "style").text = """
-      svg { background: #eef3f6; font-family: 'Noto Sans CJK JP', 'Yu Gothic', sans-serif; }
+      svg { font-family: 'Noto Sans CJK JP', 'Yu Gothic', sans-serif; }
       text { fill: #12283a; font-size: 15px; }
       .title { font-size: 32px; font-weight: 700; }
       .note { fill: #843518; font-size: 16px; font-weight: 700; }
@@ -84,6 +84,7 @@ def diagram(p):
       .ground { stroke-width: 2; }
       .scale { stroke: #12283a; stroke-width: 2; }
     """
+    add(svg, "rect", x=0, y=0, width=svg.attrib["width"], height=svg.attrib["height"], fill="#eef3f6")
     rect(svg, 24, 107, 524, 407, "panel")
     rect(svg, 572, 107, 524, 407, "panel")
     label(svg, 24, 48, "大型四脚ロボット 構想図", "title")
