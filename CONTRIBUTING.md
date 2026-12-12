@@ -29,7 +29,7 @@ every change, no matter how small.
 ## Conventions
 
 - Documentation is written in English. Each repository carries a README in
-  English (`README.md`) and Japanese (`README.ja.md`).
+  English (`README.md`) and Japanese (`docs/README.ja.md`).
 - Commit messages are short, in English, and describe the change, not the
   process.
 - Acceptance criteria are decided before seeing test/measurement results and
