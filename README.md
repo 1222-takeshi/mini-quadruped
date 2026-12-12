@@ -1,11 +1,11 @@
 # mini-quadruped
 
+Japanese: [docs/README.ja.md](docs/README.ja.md)
+
 A mini quadruped walking robot: 8 metal-gear micro servos (MG90S class),
 two per leg, driven by an Arduino Nano (clone) through a PCA9685 PWM
 driver. A trot gait comes first. It is a miniature nod to a transformable
 hexapod robot from the author's graduate research.
-
-Japanese README: [README.ja.md](README.ja.md)
 
 ## Hardware
 

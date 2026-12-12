@@ -1,11 +1,11 @@
 # mini-quadruped
 
+English: [../README.md](../README.md)
+
 ミニ四脚歩行ロボットです。MG90S級のメタルギアマイクロサーボ8個（各脚に
 股ピッチ＋膝）を、Arduino Nano（互換機）が PCA9685 経由で駆動します。
 まずはトロット歩容から。学生時代の可変構造6脚ロボット研究のミニ版という
 位置付けです。
-
-English README: [README.md](README.md)
 
 ## ハードウェア
 
