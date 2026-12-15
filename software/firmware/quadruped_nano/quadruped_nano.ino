@@ -238,6 +238,21 @@ p = end;
 return out >= lo && out <= hi; // NaN もここで弾かれる
 }
 
+// args は "s" より後ろ。ch (0-7) と deg を読めたら true。deg の範囲はここでは見ない
+// (setServoAngle が 0-180 に丸める)。受け付ける入力は従来の "%d %f" 書式と同じで、
+// 先頭と間の空白は読み飛ばし、deg の後ろは見ない (AVR の sscanf は標準では %f 非対応のため strtol/strtod)
+bool parseServoArgs(const char *args, int &ch, float &deg) {
+char *end;
+long c = strtol(args, &end, 10);
+if (end == args || c < 0 || c >= 8) return false;
+const char *p = end;
+float d = strtod(p, &end);
+if (end == p) return false;
+ch = (int)c;
+deg = d;
+return true;
+}
+
 void printGaitUsage() {
 Serial.println("usage: u <stride 10-60> <duty 0.4-0.75> <turn -0.6..0.6>");
 }
@@ -266,7 +281,7 @@ else if (line[0] == 'c') { gaitRunning = false; setAllCenter(); Serial.println("
 else if (line[0] == 'g') { gaitRunning = !gaitRunning; Serial.println(gaitRunning ? "gait on" : "gait off"); }
 else if (line[0] == 's') {
 int ch; float deg;
-if (sscanf(line + 1, "%d %f", &ch, &deg) == 2 && 0 <= ch && ch < 8) {
+if (parseServoArgs(line + 1, ch, deg)) {
 gaitRunning = false;
 setServoAngle(ch, deg);
 Serial.println("set");

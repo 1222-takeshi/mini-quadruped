@@ -11,9 +11,9 @@ line is rejected), unknown commands answered with nothing, and the help line
 printed once at boot. Reads follow pyserial's timeout rule: readline() returns
 b"" when no full line is waiting. `responsive=False` models a silent device.
 
-`s` follows the firmware source as compiled for the host (sscanf "%d %f"): a
-valid line answers `set`. Whether the AVR build parses %f is a separate issue
-and is not modelled here. The help line is the one in the firmware source.
+`s` follows parseServoArgs() in the firmware (strtol for ch, strtod for deg, the
+same inputs as the former "%d %f" scan): a valid line answers `set`. The help line
+is the one in the firmware source.
 
 Usage: python3 tools/nano_serial_mock.py  (type commands, replies are printed)
 """
@@ -129,7 +129,7 @@ class MockNano:
         elif cmd == "?":
             self._println(HELP)
 
-    def _set_servo(self, args):  # sscanf(line + 1, "%d %f", &ch, &deg) == 2 && 0 <= ch < 8
+    def _set_servo(self, args):  # parseServoArgs(): strtol ch in 0..7, then strtod deg
         m = _INT.match(args)
         deg = _strtod(args[m.end():])[0] if m else None
         if deg is None or not 0 <= int(m.group(1)) < 8:

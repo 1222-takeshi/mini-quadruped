@@ -8,8 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nano_serial_mock as mock  # noqa: E402
 
-FIRMWARE = (Path(__file__).resolve().parents[1]
-            / "software" / "firmware" / "quadruped_nano" / "quadruped_nano.ino")
+ROOT = Path(__file__).resolve().parents[1]
+FIRMWARE = ROOT / "software" / "firmware" / "quadruped_nano" / "quadruped_nano.ino"
 
 
 class NanoMockTest(unittest.TestCase):
@@ -107,6 +107,21 @@ class NanoMockTest(unittest.TestCase):
             self.assertEqual(float(re.search(rf"const float {name} = ([-\d.]+);", source)[1]), value)
         ranges = re.findall(r"parseInRange\(args, ([-\d.]+)f, ([-\d.]+)f", source)
         self.assertEqual([(float(a), float(b)) for a, b in ranges], list(mock.GAIT_RANGES))
+
+    def test_servo_command_reads_deg_with_strtod(self):
+        # AVR scanf has no %f by default (#91): s reads deg with strtod, like u
+        source = FIRMWARE.read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"\bv?s?f?scanf\s*\(", source))
+        body = re.search(r"\nbool parseServoArgs\(.*?\n}\n", source, re.S)
+        self.assertIsNotNone(body)
+        self.assertIn("strtod(", body[0])
+        self.assertIn("if (parseServoArgs(line + 1, ch, deg))", source)
+
+    def test_docs_help_line_matches_firmware(self):
+        session1 = (ROOT / "docs" / "SESSION1.md").read_text(encoding="utf-8")
+        self.assertIn("`?` -> prints `%s`." % mock.HELP, session1)
+        sample = ROOT / "software" / "tools" / "sample_posture_log.txt"
+        self.assertEqual(sample.read_text(encoding="utf-8").splitlines()[0], mock.HELP)
 
 
 if __name__ == "__main__":
