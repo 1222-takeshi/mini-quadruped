@@ -30,6 +30,9 @@ jobs:
       - name: Check URDF geometry
         run: make -C software check-urdf
 
+      - name: Test URDF checker negative cases
+        run: python3 tools/test_check_urdf.py
+
       - name: Check large quadruped simulation inputs
         run: python3 tools/check_large_sim_inputs.py
 
