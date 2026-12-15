@@ -15,3 +15,4 @@ tools/stability_check
 /software/tools/turn_check
 !cad/fusion360/exports/*.step
 !cad/fusion360/exports/*.stl
+session1_record/

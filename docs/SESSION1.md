@@ -26,6 +26,8 @@ Verify parts and take measurements before printing CAD v1 or wiring power.
 - [ ] `[user]` Take all physical measurements listed in the [Measurements on arrival checklist](FRAME_DESIGN.md#measurements-on-arrival-before-cad-v1) (servo body worst-case of 3 samples, flange, horn/spline, lead, 2S battery, PCA9685, Nano).
 - [ ] `[pm]` Log the measured values in [FRAME_DESIGN.md](FRAME_DESIGN.md#measurements-on-arrival-before-cad-v1) so CAD v1 can be regenerated and printed per [ASSEMBLY.md](ASSEMBLY.md) before Section 2.
 
+**Optional recorder:** `python3 tools/session1_recorder.py` walks through the checks and measurements above, writes `session1_record/measurements.json` (compatible with `cad/apply_measurements.py`) and a separate `session_notes.json`, and can be re-run to resume after an interruption. `--check` reports missing items without prompting. It only reads stdin and writes those files.
+
 **Stop conditions (Section 0):**
 - Smell, heat, or a damaged/swollen battery pack — stop, disconnect power immediately, and record on the issue.
 - Fewer than 8 healthy servos, missing horns/screws, or servo buzz that does not stop during unloaded tester sweeps — stop, set aside faulty units, and log on the issue before assembly.
