@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Tests for tools/nano_serial_mock.py (no hardware, no serial port)."""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import nano_serial_mock as mock  # noqa: E402
+
+FIRMWARE = (Path(__file__).resolve().parents[1]
+            / "software" / "firmware" / "quadruped_nano" / "quadruped_nano.ino")
+
+
+class NanoMockTest(unittest.TestCase):
+    def setUp(self):
+        self.sleeps = []
+        self.nano = mock.MockNano(sleep=self.sleeps.append)
+        self.assertEqual(self.reply(), mock.HELP)  # boot banner, as setup() prints it
+
+    def reply(self):
+        return self.nano.readline().decode("latin-1").rstrip("\r\n")
+
+    def send(self, line, end="\n"):
+        self.nano.write((line + end).encode("latin-1"))
+        return self.reply()
+
+    def test_documented_session1_replies(self):
+        self.assertEqual(self.send("?"), mock.HELP)
+        self.assertEqual(self.send("c"), "center")
+        for deg in ("0", "90", "180"):
+            self.assertEqual(self.send(f"s 0 {deg}"), "set")
+        self.assertEqual(self.nano.servo[0], 180.0)
+        self.assertEqual(self.send("n"), "neutral")
+        self.assertEqual(self.send("p"), "no imu")
+        self.assertEqual(self.nano.in_waiting, 0)
+
+    def test_lines_end_with_cr_lf_and_cr_alone_terminates(self):
+        self.nano.write(b"c\r")
+        self.assertEqual(self.nano.readline(), b"center\r\n")
+        self.nano.write(b"c\r\n")  # CR then LF: the empty second line is ignored
+        self.assertEqual(self.nano.readline(), b"center\r\n")
+        self.assertEqual(self.nano.in_waiting, 0)
+
+    def test_gait_toggle_and_stops(self):
+        self.assertEqual(self.send("g"), "gait on")
+        self.assertEqual(self.send("g"), "gait off")
+        for cmd, reply in (("n", "neutral"), ("c", "center"), ("s 3 45", "set")):
+            self.send("g")
+            self.assertEqual(self.send(cmd), reply)
+            self.assertFalse(self.nano.gait_running)
+        self.send("g")
+        self.assertEqual(self.send("s 8 45"), mock.SERVO_USAGE)
+        self.assertTrue(self.nano.gait_running)  # rejected s leaves the gait running
+
+    def test_posture_log_toggle_with_imu(self):
+        nano = mock.MockNano(imu_present=True, boot_banner=False)
+        for want in (b"log on\r\n", b"log off\r\n"):
+            nano.write(b"p\n")
+            self.assertEqual(nano.readline(), want)
+
+    def test_servo_parsing(self):
+        for line in ("s 7 90", "s0 90", "s 1 -10", "s 2 200", "s 1 2.5abc", "s  4\t90"):
+            self.assertEqual(self.send(line), "set", line)
+        for line in ("s", "s 1", "s -1 90", "s 8 90", "s x 90", "s 1 x", "set"):
+            self.assertEqual(self.send(line), mock.SERVO_USAGE, line)
+
+    def test_gait_params(self):
+        self.assertEqual(self.send("u 20 0.6 -0.3  "), "ok")
+        self.assertEqual(self.nano.gait, [20.0, 0.6, -0.3])
+        for line in ("u", "u 20 0.6", "u 9 0.6 0", "u 20 0.8 0", "u 20 0.6 0.7",
+                     "u 20 0.6 0 1", "u20 0.6 0", "u 20,0.6,0", "u nan 0.6 0", "u 20 0.6 0x"):
+            self.assertEqual(self.send(line), mock.GAIT_USAGE, line)
+        self.assertEqual(self.nano.gait, [20.0, 0.6, -0.3])  # unchanged by rejects
+
+    def test_line_buffer_truncation(self):
+        self.assertEqual(self.send("u 20 0.6 0" + " " * 30), mock.GAIT_USAGE)  # > 31 chars
+        self.assertEqual(self.nano.gait, list(mock.GAIT_DEFAULTS))
+        self.assertEqual(self.send("c" + "x" * 40), "center")  # other commands still run
+
+    def test_unknown_or_empty_input_times_out(self):
+        for line in ("x", "N", " n", ""):
+            self.nano.write((line + "\n").encode())
+            self.assertEqual(self.nano.readline(), b"")
+        self.assertEqual(self.sleeps, [1.0] * 4)
+
+    def test_partial_line_waits_for_terminator(self):
+        self.nano.write(b"ce")
+        self.assertEqual(self.nano.readline(), b"")
+        self.nano.write(b"nter\n")  # only line[0] is checked: "center" -> c
+        self.assertEqual(self.reply(), "center")
+
+    def test_silent_device_times_out(self):
+        nano = mock.MockNano(responsive=False, timeout=2.5, sleep=self.sleeps.append)
+        nano.write(b"?\n")
+        self.assertEqual((nano.readline(), nano.read(4)), (b"", b""))
+        self.assertEqual(self.sleeps, [2.5, 2.5])
+
+    def test_reply_strings_match_firmware_source(self):
+        source = FIRMWARE.read_text(encoding="utf-8")
+        literals = set(re.findall(r'"([^"\\]*)"', source))
+        for text in (mock.HELP, mock.GAIT_USAGE, mock.SERVO_USAGE, "neutral", "center", "set",
+                     "gait on", "gait off", "no imu", "log on", "log off", "ok"):
+            self.assertIn(text, literals, text)
+        self.assertIn("char cmdBuf[%d];" % mock.CMD_BUF, source)
+        for name, value in zip(("STRIDE", "DUTY", "TURN"), mock.GAIT_DEFAULTS):
+            self.assertEqual(float(re.search(rf"const float {name} = ([-\d.]+);", source)[1]), value)
+        ranges = re.findall(r"parseInRange\(args, ([-\d.]+)f, ([-\d.]+)f", source)
+        self.assertEqual([(float(a), float(b)) for a, b in ranges], list(mock.GAIT_RANGES))
+
+
+if __name__ == "__main__":
+    unittest.main()
