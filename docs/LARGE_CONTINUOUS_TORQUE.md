@@ -190,7 +190,8 @@ from it.
    using a torque arm and weight, record servo case/driver temperature,
    current, and the time to the temperature limit or to a steady state.
    The servo's own load, current and temperature feedback is the measurement
-   path.
+   path. Draft log format and procedure:
+   [LARGE_CONTINUOUS_TORQUE_BENCH.md](LARGE_CONTINUOUS_TORQUE_BENCH.md).
 3. Re-check of the **(s)** items against the live manufacturer pages, and a
    read of the Feetech spec sheet PDF.
 4. A load model that includes leg inertia and swing torque, plus a fixed
