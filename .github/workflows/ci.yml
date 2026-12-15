@@ -41,3 +41,6 @@ jobs:
 
       - name: Test posture log statistics
         run: python3 software/tools/test_posture_log_stats.py
+
+      - name: Test Nano serial mock
+        run: python3 tools/test_nano_serial_mock.py
