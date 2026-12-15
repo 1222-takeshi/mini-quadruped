@@ -24,6 +24,9 @@ jobs:
       - name: Check firmware parameter sync
         run: make -C software check-params
 
+      - name: Test firmware parameter drift detection
+        run: python3 software/tests/test_check_params.py
+
       - name: Check URDF geometry
         run: make -C software check-urdf
 
