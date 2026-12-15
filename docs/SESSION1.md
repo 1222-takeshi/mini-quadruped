@@ -65,6 +65,11 @@ Ordered checklist for [BRINGUP.md Stage A](BRINGUP.md#stage-a---nano-firmware-br
 - [ ] `[user]` Observe all 8 unloaded servos during `c` and `n`; confirm no jitter and no continuous buzz.
 - [ ] `[pm]` Tick off the completed items in [BRINGUP.md Stage A](BRINGUP.md#stage-a---nano-firmware-bring-up-issue-3) and log results on Issue #3.
 
+**Optional mock serial check:** Run `python3 tools/session1_serial_check.py` to check the startup banner and serial replies in order with the Nano mock (IMU omitted).
+Each run saves a new `section1_mock_*.jsonl` transcript under `session1_record/` (override with `--dir`).
+The script stops at the first reply mismatch or timeout. After an interruption, rerun from startup to create a fresh transcript.
+Flash, I2C, PWM, servo motion and power checks still require the bench procedure above.
+
 **Stop conditions (Section 1):**
 - Smell, heat, or reversed polarity on UBEC/PCA9685 — stop, disconnect battery and USB immediately, inspect wiring, and record on Issue #3.
 - Nano resets when servos move (servo-rail brown-out) — stop, disconnect battery, check UBEC rating and common ground (see [BRINGUP.md troubleshooting](BRINGUP.md#troubleshooting-quick-reference)), and record on Issue #3.
