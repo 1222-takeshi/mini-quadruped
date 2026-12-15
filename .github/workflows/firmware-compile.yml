@@ -1,0 +1,50 @@
+# Compile-only CI for the Arduino Nano firmware.
+name: Firmware Compile
+
+on:
+  pull_request:
+    paths:
+      - 'software/firmware/**'
+      - '.github/workflows/firmware-compile.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'software/firmware/**'
+      - '.github/workflows/firmware-compile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: Compile Nano firmware
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Arduino CLI
+        uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2.1.0
+        with:
+          version: "1.6.0"
+
+      - name: Show Arduino CLI version
+        run: arduino-cli version
+
+      - name: Install AVR core and servo driver library
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr@1.8.8
+          arduino-cli lib install "Adafruit PWM Servo Driver Library@3.0.3"
+
+      - name: List installed cores and libraries
+        run: |
+          arduino-cli core list
+          arduino-cli lib list
+
+      - name: Compile sketch
+        run: arduino-cli compile --fqbn arduino:avr:nano software/firmware/quadruped_nano
