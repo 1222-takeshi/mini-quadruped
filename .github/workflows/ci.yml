@@ -35,3 +35,6 @@ jobs:
 
       - name: Check large quadruped knee drive
         run: python3 tools/large_knee_drive.py --check
+
+      - name: Test Session 1 arrival recorder
+        run: python3 tools/test_session1_recorder.py
