@@ -44,3 +44,6 @@ jobs:
 
       - name: Test Nano serial mock
         run: python3 tools/test_nano_serial_mock.py
+
+      - name: Test torque thermal log summary
+        run: python3 tools/test_torque_thermal_log.py
