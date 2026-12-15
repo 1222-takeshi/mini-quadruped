@@ -12,12 +12,15 @@ printed once at boot. Reads follow pyserial's timeout rule: readline() returns
 b"" when no full line is waiting. `responsive=False` models a silent device.
 
 `s` follows parseServoArgs() in the firmware (strtol for ch, strtod for deg, the
-same inputs as the former "%d %f" scan): a valid line answers `set`. The help line
-is the one in the firmware source.
+same inputs as the former "%d %f" scan): a valid line answers `set`. A deg that is
+not finite as the firmware's float (nan, inf, or too large such as 1e39) answers the
+usage line. The help line is the one in the firmware source.
 
 Usage: python3 tools/nano_serial_mock.py  (type commands, replies are printed)
 """
+import math
 import re
+import struct
 import sys
 import time
 
@@ -39,6 +42,14 @@ def _strtod(text):
     """(value, rest) like strtod; value None when nothing was converted."""
     m = _FLOAT.match(text)
     return (float(m.group(1)), text[m.end():]) if m else (None, text)
+
+
+def _finite_as_float(value):
+    """isnan/isinf on the firmware's `float`: False for NaN, inf or beyond FLT_MAX."""
+    try:
+        return math.isfinite(struct.unpack("<f", struct.pack("<f", value))[0])
+    except OverflowError:  # finite double that becomes inf as a float
+        return False
 
 
 class MockNano:
@@ -129,10 +140,10 @@ class MockNano:
         elif cmd == "?":
             self._println(HELP)
 
-    def _set_servo(self, args):  # parseServoArgs(): strtol ch in 0..7, then strtod deg
+    def _set_servo(self, args):  # parseServoArgs(): strtol ch in 0..7, then finite strtod deg
         m = _INT.match(args)
         deg = _strtod(args[m.end():])[0] if m else None
-        if deg is None or not 0 <= int(m.group(1)) < 8:
+        if deg is None or not 0 <= int(m.group(1)) < 8 or not _finite_as_float(deg):
             self._println(SERVO_USAGE)
             return
         self.gait_running = False

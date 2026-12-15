@@ -238,7 +238,7 @@ p = end;
 return out >= lo && out <= hi; // NaN もここで弾かれる
 }
 
-// args は "s" より後ろ。ch (0-7) と deg を読めたら true。deg の範囲はここでは見ない
+// args は "s" より後ろ。ch (0-7) と有限の deg を読めたら true。deg の範囲はここでは見ない
 // (setServoAngle が 0-180 に丸める)。受け付ける入力は従来の "%d %f" 書式と同じで、
 // 先頭と間の空白は読み飛ばし、deg の後ろは見ない (AVR の sscanf は標準では %f 非対応のため strtol/strtod)
 bool parseServoArgs(const char *args, int &ch, float &deg) {
@@ -248,6 +248,8 @@ if (end == args || c < 0 || c >= 8) return false;
 const char *p = end;
 float d = strtod(p, &end);
 if (end == p) return false;
+// NaN は比較が常に偽で 0-180 の丸めを素通りするため、inf (float に収まらない値を含む) と共に拒否する
+if (isnan(d) || isinf(d)) return false;
 ch = (int)c;
 deg = d;
 return true;

@@ -65,6 +65,18 @@ class NanoMockTest(unittest.TestCase):
         for line in ("s", "s 1", "s -1 90", "s 8 90", "s x 90", "s 1 x", "set"):
             self.assertEqual(self.send(line), mock.SERVO_USAGE, line)
 
+    def test_servo_rejects_non_finite_deg(self):
+        # #95: NaN passes the 0-180 clamp, so non-finite deg gets the usage line
+        self.assertEqual(self.send("s 3 45"), "set")
+        self.send("g")
+        for line in ("s 3 nan", "s 3 NAN", "s 3 -nan", "s 3 inf", "s 3 -inf",
+                     "s 3 Infinity", "s 3 1e39", "s 3 -1e39", "s 3 1e400"):
+            self.assertEqual(self.send(line), mock.SERVO_USAGE, line)
+        self.assertEqual(self.nano.servo, {3: 45.0})  # nothing stored by rejects
+        self.assertTrue(self.nano.gait_running)  # rejected s leaves the gait running
+        for line in ("s 3 3.4e38", "s 3 -3.4e38", "s 3 1e-50", "s 3 200", "s 3 -10"):
+            self.assertEqual(self.send(line), "set", line)  # finite: still clamped later
+
     def test_gait_params(self):
         self.assertEqual(self.send("u 20 0.6 -0.3  "), "ok")
         self.assertEqual(self.nano.gait, [20.0, 0.6, -0.3])
@@ -115,6 +127,9 @@ class NanoMockTest(unittest.TestCase):
         body = re.search(r"\nbool parseServoArgs\(.*?\n}\n", source, re.S)
         self.assertIsNotNone(body)
         self.assertIn("strtod(", body[0])
+        # #95: non-finite deg is rejected before ch / deg are written
+        self.assertLess(body[0].index("if (isnan(d) || isinf(d)) return false;"),
+                        body[0].index("deg = d;"))
         self.assertIn("if (parseServoArgs(line + 1, ch, deg))", source)
 
     def test_docs_help_line_matches_firmware(self):
