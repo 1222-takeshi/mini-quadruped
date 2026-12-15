@@ -38,3 +38,6 @@ jobs:
 
       - name: Test Session 1 arrival recorder
         run: python3 tools/test_session1_recorder.py
+
+      - name: Test posture log statistics
+        run: python3 software/tools/test_posture_log_stats.py
