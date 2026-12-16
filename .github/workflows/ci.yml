@@ -68,3 +68,6 @@ jobs:
 
       - name: Test torque thermal log summary
         run: python3 tools/test_torque_thermal_log.py
+
+      - name: Test turning analysis tool
+        run: python3 software/tools/test_turn_check.py
