@@ -66,6 +66,9 @@ jobs:
       - name: Test CAD dimension checker static consistency
         run: python3 cad/test_check_dimensions_static.py
 
+      - name: Test CAD assembly checker static regression
+        run: python3 cad/test_assembly_static.py
+
       - name: Test Fusion script static consistency
         run: python3 cad/test_fusion_static_consistency.py
 
