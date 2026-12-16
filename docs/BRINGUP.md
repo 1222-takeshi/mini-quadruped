@@ -98,6 +98,44 @@ Checklist - acceptance is "PWM output on all 8 channels":
       sent. Check `?` prints help, `n` re-commands neutral, and
       `s <ch> <deg>` moves one channel
 
+### I2C failures and serial replies
+
+These are source-level observations for the Nano sketch.
+
+- **PCA9685 missing or writes failing.** The sketch ignores the result
+  of `pwm.begin()` and each `setPWM()` call. If the I2C calls return,
+  the boot banner and replies such as `center`, `set`, and `neutral`
+  can still appear after a NACK, with no separate I2C error reply.
+  `gait on` reports the gait toggle, and failed writes do not stop gait
+  updates. Use the Stage A scan at `0x40` and output checks on all eight
+  channels to verify PWM.
+- **MPU-6050 missing or startup probe failing.** Startup requires
+  `WHO_AM_I` to read `0x68` and the wake write to succeed. Otherwise
+  `p` replies `no imu` for that boot. When the shared bus is usable,
+  the optional sensor can be omitted and servo commands still run.
+- **Stalled bus.** The sketch requests a 25 ms Wire timeout with I2C
+  peripheral reset only when `WIRE_HAS_TIMEOUT` is defined. The
+  [AVR core 1.8.8 Wire header][avr-wire] used by compile CI exposes the
+  API without defining that macro, so the stock Nano build leaves the
+  [default timeout disabled][avr-twi]. A stuck shared bus can block
+  setup or the main loop, including serial handling. On a core that
+  enables the guarded call, the timeout applies to Wire waits.
+  A peripheral reset alone cannot clear a line held low by a device.
+- **Recovery.** PCA9685 initialization and IMU probe/wake run at
+  startup. Later servo commands or gait updates can issue new writes,
+  but the sketch neither retries the failed write nor reinitializes the
+  PCA9685. After a successful IMU startup, failed or short reads and
+  all-zero accelerometer samples are skipped. Polling continues if the
+  calls return, so valid samples can resume without a reset. `log on`
+  still reports the logging toggle, and one previously accepted sample
+  may still be pending. If the IMU failed startup or needs waking again,
+  reset the Nano after correcting the fault. For a bus or PCA9685 fault,
+  follow the power rules above, restore wiring and logic power, then
+  restart and repeat the existing scan and PWM checks.
+
+[avr-wire]: https://github.com/arduino/ArduinoCore-avr/blob/1.8.8/libraries/Wire/src/Wire.h
+[avr-twi]: https://github.com/arduino/ArduinoCore-avr/blob/1.8.8/libraries/Wire/src/utility/twi.c
+
 ## Stage B - Per-servo calibration (Issue #4)
 
 Reference neutral pose (from the C++ model, foot at x=0, z=95 mm):

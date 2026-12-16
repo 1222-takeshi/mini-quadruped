@@ -67,11 +67,16 @@ class SerialCheckTest(unittest.TestCase):
     def test_missing_command_reply_stops_run(self):
         nano = self.nano()
         nano.responsive = False  # Keep the already queued boot banner.
-        _, rows = self.check(nano, 1)
+        timed_out, rows = self.check(nano, 1)
         self.assertEqual([row["status"] for row in rows], ["ok", "timeout"])
         self.assertEqual(rows[-1]["reply"], "")
         nano.write.assert_called_once_with(b"?\n")
         self.assertEqual(self.sleeps, [1.0])
+
+        original = timed_out.read_bytes()
+        _, fresh_rows = self.check(self.nano(), 0)
+        self.assertIsNone(fresh_rows[0]["command"])
+        self.assertEqual(timed_out.read_bytes(), original)
 
     def test_unterminated_reply_does_not_pass(self):
         nano = self.nano()

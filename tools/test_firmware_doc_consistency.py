@@ -16,8 +16,8 @@ CPP_TOKEN = re.compile(rf"""{STRING}|'(?:\\.|[^'\\])*'|//[^\n]*|/\*.*?\*/|[{{}}]
 
 
 def function_body(source, name):
-    """Read a void function body, allowing nested blocks and multiline code."""
-    start = re.search(rf"\bvoid\s+{name}\s*\([^)]*\)\s*\{{", source)
+    """Read a sketch function body, allowing nested blocks and multiline code."""
+    start = re.search(rf"\b(?:void|bool)\s+{name}\s*\([^)]*\)\s*\{{", source)
     if not start:
         raise AssertionError(f"Missing firmware function {name}")
     depth = 1
@@ -135,6 +135,100 @@ class FirmwareDocConsistencyTest(unittest.TestCase):
         for name, doc in self.docs.items():
             with self.subTest(doc=name):
                 self.assertEqual(set(re.findall(r"\b(\d+)\s+bps\b", doc)), {rate[1]})
+
+    def assert_source_order(self, body, *fragments):
+        remaining = re.sub(rf"{STRING}|\s+", lambda match: match[0].strip(), body)
+        for fragment in fragments:
+            _, found, remaining = remaining.partition(fragment)
+            self.assertTrue(found, f"Missing or out of order: {fragment}")
+
+    def test_bringup_wire_timeout_matches_guard_and_ci_core(self):
+        setup = function_body(self.source, "setup")
+        timeout = re.search(
+            r"(?m)^\s*#if defined\(WIRE_HAS_TIMEOUT\)\s*"
+            r"Wire\.setWireTimeout\(\s*(\d+)\s*,\s*true\s*\);\s*"
+            r"#endif\b",
+            setup,
+        )
+        self.assertIsNotNone(timeout, "Check the Wire timeout conditions in BRINGUP.md")
+        self.assert_source_order(setup, "Wire.begin();", "Wire.setWireTimeout(", "pwm.begin();")
+        ci = (ROOT / ".github/workflows/firmware-compile.yml").read_text(encoding="utf-8")
+        core = re.search(r"arduino-cli core install arduino:avr@([\d.]+)", ci)
+        self.assertIsNotNone(core, "Check the documented Wire behavior for the CI core")
+        doc = self.docs["BRINGUP.md"]
+        self.assertIn(f"{int(timeout[1]) / 1000:g} ms Wire timeout", doc)
+        self.assertIn(f"AVR core {core[1]} Wire header", doc)
+        self.assertIn(f"ArduinoCore-avr/blob/{core[1]}/libraries/Wire/src/Wire.h", doc)
+
+    def test_pwm_commands_reply_after_writes_with_unchecked_status(self):
+        # A change to error handling here calls for reviewing the runbook's
+        # interpretation of the serial replies.
+        setup = function_body(self.source, "setup")
+        self.assertRegex(setup, r"(?m)^\s*pwm\.begin\(\);")
+        self.assert_source_order(
+            setup, "pwm.begin();", "pwm.setPWMFreq(PWM_FREQ);", "setNeutralPose();", "printHelp();",
+        )
+        self.assert_source_order(
+            function_body(self.source, "setServoAngle"), ";pwm.setPWM(ch,0,counts);",
+        )
+        for command, action, reply in (
+            ("n", "setNeutralPose()", "neutral"),
+            ("c", "setAllCenter()", "center"),
+            ("s", "setServoAngle(ch,deg)", "set"),
+        ):
+            with self.subTest(command=command):
+                self.assert_source_order(
+                    self.handlers[command], f'{action};Serial.println("{reply}");',
+                )
+        self.assert_source_order(
+            self.handlers["g"],
+            'gaitRunning=!gaitRunning;Serial.println(gaitRunning?"gait on":"gait off");',
+        )
+
+    def test_imu_startup_checks_identity_and_wake_before_enabling_logging(self):
+        self.assert_source_order(
+            function_body(self.source, "imuRead"),
+            "if(Wire.endTransmission(false)!=0)returnfalse;",
+            "if(Wire.requestFrom(IMU_ADDR,len)!=len)returnfalse;",
+            "buf[i]=Wire.read();", "returntrue;",
+        )
+        self.assert_source_order(
+            function_body(self.source, "imuWrite"), "returnWire.endTransmission()==0;",
+        )
+        self.assert_source_order(
+            function_body(self.source, "initImu"),
+            "if(!imuRead(0x75,&id,1)||id!=0x68)return;",
+            "if(!imuWrite(0x6B,0x00))return;",
+            "imuPresent=true;",
+        )
+        self.assertRegex(self.source, r"\bbool\s+imuPresent\s*=\s*false\s*;")
+        self.assert_source_order(
+            self.handlers["p"], 'if(!imuPresent){Serial.println("no imu");return;}',
+            'postureLogging=!postureLogging;Serial.println(postureLogging?"log on":"log off");',
+        )
+
+    def test_only_startup_initializes_devices_and_polling_can_resume(self):
+        setup = function_body(self.source, "setup")
+        for call in (r"\bpwm\s*\.\s*begin\s*\(\s*\)", r"\binitImu\s*\(\s*\)\s*;"):
+            self.assertRegex(setup, call)
+            self.assertEqual(len(re.findall(call, self.source)), 1)
+        self.assert_source_order(
+            function_body(self.source, "loop"), "pollSerial();", "updatePosture();",
+            "logPosture();", "if(!gaitRunning)return;",
+        )
+        self.assert_source_order(
+            function_body(self.source, "updatePosture"),
+            "if(!imuPresent||now-lastRead<UPDATE_MS)return;",
+            "lastRead=now;",
+            "if(!imuRead(0x3B,b,sizeof(b)))return;",
+            "if(ax==0.0&&ay==0.0&&az==0.0)return;",
+            "postureFresh=true;",
+        )
+        self.assert_source_order(
+            function_body(self.source, "logPosture"),
+            "if(!postureLogging||!postureFresh||now-lastLog<LOG_MS)return;",
+            "postureFresh=false;",
+        )
 
 
 if __name__ == "__main__":
