@@ -81,3 +81,27 @@ other update phase alignments, startup and stop transitions, and mid-cycle
 parameter changes. The reported extrema apply to the sampled cases.
 Physical speed, tracking under load, and mechanical clearance require
 separate measurements.
+
+## Gait command transitions
+
+Run `make -C software gait-transition-jumps` for the maximum absolute
+command jump in degrees for each hip and knee. Each row includes the
+commands or gait configuration IDs and the cycle times in milliseconds
+that produced its maximum. Configurations list stride in mm, duty, and turn.
+
+- Starting with `g` from neutral (`n` or boot) or raw 90° center (`c`) uses
+  the phase from `millis() % CYCLE_MS`. The report scans every 1 ms phase
+  over a cycle using defaults and all eight documented `u` corners.
+- Toggling `g` off holds the last commanded angles, with a zero command
+  jump. Sending `n` or `c` while walking stops gait and writes that pose.
+  These jumps are measured from the last gait frame.
+- A valid `u` stores parameters immediately and uses them on the next gait
+  update. While stopped, `u` alone leaves the pose held. While walking,
+  the report compares all 72 ordered changes between distinct default or
+  corner configurations. `u-same` isolates the parameter change at one
+  phase. `u-next` advances 20 ms to model one nominal update, including wrap.
+
+The host model uses stock geometry and calibration, double-precision gait
+and IK, and the sketch's 0–180° command clamp. The maxima cover the listed
+configurations and timing model. They omit intermediate `u` values, loop
+jitter, PWM quantization, and hardware motion under load.
