@@ -117,5 +117,8 @@ jobs:
       - name: Test turning analysis tool
         run: python3 software/tools/test_turn_check.py
 
+      - name: Test local Markdown links and repository paths
+        run: python3 tools/test_doc_links.py
+
       - name: Test CI workflow static consistency
         run: python3 tools/test_ci_workflow_static.py
