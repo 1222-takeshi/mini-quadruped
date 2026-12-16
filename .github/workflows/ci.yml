@@ -75,6 +75,9 @@ jobs:
       - name: Test Session 1 record to CAD check synthetic E2E
         run: python3 tools/test_session1_e2e.py
 
+      - name: Test Session 1 record file compatibility
+        run: python3 tools/test_session1_record_compat.py
+
       - name: Test posture log statistics
         run: python3 software/tools/test_posture_log_stats.py
 
