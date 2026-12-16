@@ -13,6 +13,15 @@ jobs:
   host-checks:
     name: Host Tests and Validators
     runs-on: ubuntu-latest
+    env:
+      # Non-PIE keeps GCC ASan's shadow mapping stable under Linux ASLR.
+      CXXFLAGS: >-
+        -std=c++17 -Wall -Wextra -Werror -O1 -g1
+        -fsanitize=address,undefined -fno-sanitize-recover=all
+        -fno-omit-frame-pointer -fno-pie -no-pie
+      # Keep sanitizer failures distinct from the CLI's invalid-input exit 1.
+      ASAN_OPTIONS: exitcode=86
+      UBSAN_OPTIONS: exitcode=86
 
     steps:
       - name: Checkout repository

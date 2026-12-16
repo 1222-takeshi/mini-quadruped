@@ -6,6 +6,8 @@ tiny gait stub to reach the servo-range REJECT paths. Margins are checked
 against an independent Python model of the stance support region.
 """
 import math
+import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -14,7 +16,7 @@ from pathlib import Path
 
 SOFTWARE = Path(__file__).resolve().parent.parent
 LIB_SRC = [str(SOFTWARE / n) for n in ("leg_ik.cpp", "gait.cpp", "posture.cpp")]
-FLAGS = ["g++", "-std=c++17", "-Wall", "-Wextra", "-O2", f"-I{SOFTWARE}"]
+FLAGS = shlex.split(os.environ.get("CXXFLAGS", "-std=c++17 -Wall -Wextra -O2"))
 HIPS = [(45.0, 36.0), (45.0, -36.0), (-45.0, 36.0), (-45.0, -36.0)]  # FL FR RL RR
 PHASE = [0.0, 0.5, 0.5, 0.0]
 SAMPLES = 400
@@ -110,9 +112,11 @@ class StabilitySweepTest(unittest.TestCase):
                   (t / "sweep_none", ["-DALL_REJECT", SOFTWARE / "tools/gait_sweep.cpp",
                                       t / "stub.cpp"])]
         for out, srcs in builds:
-            r = run(FLAGS + srcs + ["-o", out])
+            r = run(["g++", *FLAGS, f"-I{SOFTWARE}", *srcs, "-o", out])
             assert r.returncode == 0, r.stderr
-        cls.sweep_out = run([cls.sweep]).stdout
+        sweep = run([cls.sweep])
+        assert sweep.returncode == 0, sweep.stderr
+        cls.sweep_out = sweep.stdout
 
     @classmethod
     def tearDownClass(cls):
@@ -123,7 +127,8 @@ class StabilitySweepTest(unittest.TestCase):
 
     def test_default_table_is_unchanged_and_deterministic(self):
         first, second = run([self.stab]), run([self.stab])
-        self.assertEqual(first.returncode, 0)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(first.stdout, second.stdout)
         lines = first.stdout.splitlines()
         self.assertEqual(lines[0], "Trot stability margin (body-centre projection, mm)")
@@ -147,12 +152,15 @@ class StabilitySweepTest(unittest.TestCase):
     def test_default_rows_round_the_custom_share(self):
         for args, label in ((["--duty", "0.5"], "default (stride36 duty.50)"),
                             (["--stride", "24"], "stride 24")):
-            share = custom_row(run([self.stab, *args]).stdout)[2]
+            r = run([self.stab, *args])
+            self.assertEqual(r.returncode, 0, r.stderr)
+            share = custom_row(r.stdout)[2]
             self.assertEqual(f"{share:.0f}", DEFAULT_ROWS[label][2])
 
     def test_small_margin_threshold_follows_hip_height(self):
         for height, label, small in (("95", "<3mm:", 3.0), ("90", "<2.7mm:", 2.7)):
             r = run([self.stab, "--hip-height", height])
+            self.assertEqual(r.returncode, 0, r.stderr)
             _, _, share, got = custom_row(r.stdout)
             self.assertEqual(got, label)
             self.assertAlmostEqual(share, ref_stats(36, 0.5, small)[2], delta=0.006)
@@ -167,10 +175,10 @@ class StabilitySweepTest(unittest.TestCase):
                ["--l2", "0"], ["--hip-height", "0"], ["--help", "x"]]
         for args in bad:
             r = run([self.stab, *args])
-            self.assertEqual((r.returncode, r.stdout), (1, ""), args)
+            self.assertEqual((r.returncode, r.stdout), (1, ""), (args, r.stderr))
             self.assertTrue(r.stderr, args)
         r = run([self.stab, "--l1", "20", "--l2", "20"])
-        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("Stance foot target:", r.stderr)
 
     def test_sweep_covers_grid_in_stable_mean_order(self):
@@ -183,7 +191,9 @@ class StabilitySweepTest(unittest.TestCase):
         for i in range(len(keys) - 1):  # ties keep the sweep loop order
             if means[i] == means[i + 1]:
                 self.assertLess(GRID.index(keys[i]), GRID.index(keys[i + 1]))
-        self.assertEqual(self.sweep_out, run([self.sweep]).stdout)
+        r = run([self.sweep])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.sweep_out, r.stdout)
 
     def test_sweep_margins_match_stability_check(self):
         rows = self.sweep_rows(self.sweep_out)
@@ -192,8 +202,9 @@ class StabilitySweepTest(unittest.TestCase):
                 same = {tuple(r[5:8]) for r in rows
                         if int(r[0]) == stride and float(r[1]) == duty}
                 self.assertEqual(len(same), 1)  # step/hip height do not matter
-                got = custom_row(run([self.stab, "--stride", stride,
-                                      "--duty", duty]).stdout)
+                r = run([self.stab, "--stride", stride, "--duty", duty])
+                self.assertEqual(r.returncode, 0, r.stderr)
+                got = custom_row(r.stdout)
                 want = same.pop()
                 self.assertEqual((f"{got[0]:.2f}", f"{got[1]:.2f}", f"{got[2]:.2f}%"), want)
 
@@ -206,7 +217,9 @@ class StabilitySweepTest(unittest.TestCase):
             self.assertTrue(line.endswith(f"mean margin {r[6]} mm"))
 
     def test_servo_range_rejects_and_boundaries(self):
-        out = run([Path(self.tmp.name) / "sweep_stub"]).stdout
+        result = run([Path(self.tmp.name) / "sweep_stub"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = result.stdout
         for r in self.sweep_rows(out):
             want = "OK" if r[0] in ("24", "30") else "REJECT"  # 0 and 180 deg pass
             self.assertEqual(r[4], want, r)
@@ -214,7 +227,7 @@ class StabilitySweepTest(unittest.TestCase):
         top = out.split("Top 5 candidates\n")[1].splitlines()
         self.assertTrue(all(" 24 mm" in l or " 30 mm" in l for l in top))
         none = run([Path(self.tmp.name) / "sweep_none"])
-        self.assertEqual(none.returncode, 0)
+        self.assertEqual(none.returncode, 0, none.stderr)
         self.assertTrue(none.stdout.endswith("Top 5 candidates\nNo feasible configurations\n"))
 
 
