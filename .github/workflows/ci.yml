@@ -33,6 +33,9 @@ jobs:
       - name: Test URDF checker negative cases
         run: python3 tools/test_check_urdf.py
 
+      - name: Test URDF generation reproducibility
+        run: python3 tools/test_make_urdf.py
+
       - name: Check large quadruped simulation inputs
         run: python3 tools/check_large_sim_inputs.py
 
