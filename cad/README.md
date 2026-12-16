@@ -3,6 +3,22 @@
 Parametric frame parts (issue #1), generated with CadQuery.
 Design inputs and the v0/v1 revision plan: `docs/FRAME_DESIGN.md`.
 
+## Pre-print summary
+
+From the repository root, run:
+
+```sh
+python3 tools/cad_preprint_summary.py
+python3 tools/cad_preprint_summary.py --dir path/to/session1_record
+```
+
+The read-only summary uses the assembly print list, CAD constants and optional
+Session 1 records. It shows which CAD inputs have measurements and which
+reviews and commands are still needed. A match with a CAD constant only
+compares the numbers. The summary needs no CadQuery and exit status 0 means
+the report was generated. Use [Session 1](../docs/SESSION1.md) for the arrival
+checks and full measurement review.
+
 ## Setup and use
 
 ```sh

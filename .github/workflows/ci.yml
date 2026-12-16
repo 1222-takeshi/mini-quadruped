@@ -78,6 +78,9 @@ jobs:
       - name: Test measurement apply script
         run: python3 cad/test_apply_measurements.py
 
+      - name: Test CAD pre-print summary
+        run: python3 tools/test_cad_preprint_summary.py
+
       - name: Test CAD dimension checker static consistency
         run: python3 cad/test_check_dimensions_static.py
 
