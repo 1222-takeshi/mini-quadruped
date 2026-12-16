@@ -120,7 +120,7 @@ class Record:
         if self.path.exists():
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
+            except (OSError, json.JSONDecodeError, RecursionError) as exc:
                 raise ValueError(f"failed to load {self.path}: {exc}") from exc
             if (not isinstance(data, dict) or data.get("schema") != SCHEMA
                     or not isinstance(data.get("channels"), dict)):

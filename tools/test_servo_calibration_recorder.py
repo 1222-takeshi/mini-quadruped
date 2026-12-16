@@ -311,6 +311,81 @@ class RecorderTest(unittest.TestCase):
                          [call((c + "\n").encode()) for c in expected_commands()[1:]])
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["transport"], "mock")
 
+    def test_legacy_partial_unknown_and_wrong_typed_records_are_rejected_untouched(self):
+        self.dir.mkdir()
+        path = self.dir / rec.RECORD_FILE
+        entry = {"command": "s 0 90", "expected": "set", "reply": "set\r\n", "status": "ok"}
+
+        def chan(**fields):
+            return json.dumps({"schema": rec.SCHEMA, "channels": {"FL_hip": fields}}).encode()
+
+        def top(**fields):
+            return json.dumps({"schema": rec.SCHEMA, "channels": {}, **fields}).encode()
+
+        cases = {
+            "empty file": b"",
+            "invalid utf-8": b"\xff\xfe",
+            "deeply nested": b"[" * 100000,
+            "top-level list": b"[]",
+            "top-level null": b"null",
+            "schema list": json.dumps({"schema": [rec.SCHEMA], "channels": {}}).encode(),
+            "schema missing": json.dumps({"channels": {}}).encode(),
+            "channels missing": json.dumps({"schema": rec.SCHEMA}).encode(),
+            "channels null": json.dumps({"schema": rec.SCHEMA, "channels": None}).encode(),
+            "channel record list": json.dumps({"schema": rec.SCHEMA,
+                                               "channels": {"FL_hip": []}}).encode(),
+            "commands null": chan(commands=None),
+            "commands list": chan(commands=[entry]),
+            "unknown step": chan(commands={"warmup": entry}),
+            "entry field int": chan(commands={"center": {**entry, "command": 1}}),
+            "entry field null": chan(commands={"center": {**entry, "reply": None}}),
+            "transport list": top(transport=["mock"]),
+        }
+        self.nano.readline = Mock(wraps=self.nano.readline)
+        for name, contents in cases.items():
+            path.write_bytes(contents)
+            for flags in ([], ["--check"]):
+                with self.subTest(case=name, flags=flags):
+                    err, feed = io.StringIO(), Feed([])
+                    with contextlib.redirect_stderr(err), patch.object(rec, "MockNano", return_value=self.nano):
+                        code = rec.main(["--dir", str(self.dir), *flags], input_fn=feed, out=self.lines.append)
+                    self.assertEqual(code, 1)
+                    self.assertIn("ERROR:", err.getvalue())
+                    self.assertEqual(path.read_bytes(), contents)
+                    self.assertEqual(list(self.dir.iterdir()), [path])
+                    self.assertEqual(feed.prompts, [])
+        self.nano.readline.assert_not_called()
+        self.nano.write.assert_not_called()
+
+    def test_partial_unknown_and_wrong_typed_fields_resume_without_loss(self):
+        self.dir.mkdir()
+        path = self.dir / rec.RECORD_FILE
+        legacy = {"schema": rec.SCHEMA, "note": "keep", "extra": {"x": 1},
+                  "channels": {"ZZ_other": {"foo": [1]},
+                               "FL_hip": {"horn_fit": "yes", "direction": 5, "offset": [1],
+                                          "future_field": True}}}
+        path.write_text(json.dumps(legacy), encoding="utf-8")
+        self.assertEqual(rec.main(["--dir", str(self.dir), "--check"], out=self.lines.append), 2)
+        missing = next(x for x in self.lines if x.startswith("Missing:"))
+        self.assertIn("FL_hip:horn_fit", missing)
+        self.assertIn("FL_hip:safe_range", missing)
+        self.assertNotIn("FL_hip:direction", missing)  # any non-null value counts as recorded
+
+        # Only horn_fit (wrong type) and safe_range (missing) are asked again for FL_hip.
+        code, feed = self.run_rec(["", ""] + prompt_answers()[4:])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(feed.prompts), 2 + 7 * 4)
+        self.assertEqual(self.nano.write.call_args_list,
+                         [call((c + "\n").encode()) for c in expected_commands()])
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((data["note"], data["extra"]), ("keep", {"x": 1}))
+        self.assertEqual(data["channels"]["ZZ_other"], {"foo": [1]})
+        row = data["channels"]["FL_hip"]
+        self.assertEqual((row["direction"], row["offset"], row["future_field"]), (5, [1], True))
+        self.assertIs(row["horn_fit"], True)
+        self.assertEqual(row["safe_range"], "unknown")
+        self.assertEqual(data["transport"], "mock")
+
     def test_each_save_uses_a_unique_temporary_file(self):
         record = rec.Record(self.dir)
         self.dir.mkdir()
