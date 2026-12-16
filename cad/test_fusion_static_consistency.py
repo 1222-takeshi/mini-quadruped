@@ -36,7 +36,9 @@ def bindings(statements):
             elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(
                 stmt.value, (ast.Tuple, ast.List)
             ):
-                for name, value in zip(target.elts, stmt.value.elts, strict=True):
+                if len(target.elts) != len(stmt.value.elts):
+                    raise ValueError(f"Unpacking assignment length mismatch on line {stmt.lineno}")
+                for name, value in zip(target.elts, stmt.value.elts):
                     if isinstance(name, ast.Name):
                         result[name.id] = value
     return result
@@ -74,6 +76,14 @@ def read_numbers(path, pattern):
     if match is None:
         raise AssertionError(f"{path.relative_to(ROOT)}: missing {pattern}")
     return tuple(float(group) for group in match.groups())
+
+
+class BindingsTest(unittest.TestCase):
+    def test_rejects_mismatched_unpacking_lengths(self):
+        for assignment in ("a, b = (1,)", "[a, b] = [1, 2, 3]"):
+            with self.subTest(assignment=assignment):
+                with self.assertRaisesRegex(ValueError, "Unpacking assignment length mismatch"):
+                    bindings(ast.parse(assignment).body)
 
 
 class FusionStaticConsistencyTest(unittest.TestCase):
