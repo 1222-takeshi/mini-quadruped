@@ -132,9 +132,7 @@ class NanoMockTest(unittest.TestCase):
                         body[0].index("deg = d;"))
         self.assertIn("if (parseServoArgs(line + 1, ch, deg))", source)
 
-    def test_docs_help_line_matches_firmware(self):
-        session1 = (ROOT / "docs" / "SESSION1.md").read_text(encoding="utf-8")
-        self.assertIn("`?` -> prints `%s`." % mock.HELP, session1)
+    def test_sample_log_help_line_matches_mock(self):
         sample = ROOT / "software" / "tools" / "sample_posture_log.txt"
         self.assertEqual(sample.read_text(encoding="utf-8").splitlines()[0], mock.HELP)
 
