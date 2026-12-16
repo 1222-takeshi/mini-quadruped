@@ -10,9 +10,9 @@ or \\r, empty lines ignored, the 32-byte line buffer (31 chars kept, a truncated
 line is rejected), unknown commands answered with nothing, and the help line
 printed once at boot. Reads follow pyserial's timeout rule: readline() returns
 b"" when no full line is waiting. `responsive=False` models a silent device.
-This is a host serial timeout. The mock has no I2C bus or PCA9685 state,
-and `imu_present` selects the firmware's startup presence result. Replies
-from either setting provide no evidence of I2C activity, recovery, or PWM.
+This is a host serial timeout. `imu_present` selects the simulated IMU startup
+result. An optional `pca_fault` prototype tracks injected outcomes in Python.
+Serial replies provide no evidence of I2C activity, recovery, or PWM.
 
 `s` follows parseServoArgs() in the firmware (strtol for ch, strtod for deg, the
 same inputs as the former "%d %f" scan): a valid line answers `set`. A deg that is
@@ -32,6 +32,7 @@ HELP = ("cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, "
 GAIT_USAGE = "usage: u <stride 10-60> <duty 0.4-0.75> <turn -0.6..0.6>"
 SERVO_USAGE = "usage: s <ch 0-7> <deg>"
 CMD_BUF = 32  # char cmdBuf[32] in the firmware: 31 chars + '\0'
+SERVO_COUNT = 8
 GAIT_DEFAULTS = (36.0, 0.5, 0.0)  # STRIDE, DUTY, TURN
 GAIT_RANGES = ((10.0, 60.0), (0.4, 0.75), (-0.6, 0.6))
 
@@ -55,11 +56,41 @@ def _finite_as_float(value):
         return False
 
 
+class PcaFaultPrototype:
+    """Opt-in host model of a boot probe and a sticky PWM write failure.
+
+    Set `pca_present` before constructing a MockNano to select its boot probe
+    result. Set `pca_write_ok` before boot or between write batches to inject
+    their result. The caller supplies a synthetic counter ceiling.
+    """
+
+    def __init__(self, pca_present=True, pca_write_ok=True, *, counter_max):
+        if type(counter_max) is not int or counter_max < 1:
+            raise ValueError("counter_max must be a positive integer")
+        self.pca_present = pca_present
+        self.pca_write_ok = pca_write_ok
+        self._counter_max = counter_max
+        self.boot_present = None
+        self.write_failures = 0
+
+    @property
+    def write_failed(self):
+        return self.write_failures > 0
+
+    def _boot(self):
+        self.boot_present = self.pca_present
+        self.write_failures = 0
+
+    def _record_writes(self, count):
+        if not self.pca_write_ok:
+            self.write_failures = min(self.write_failures + count, self._counter_max)
+
+
 class MockNano:
     """Serial-port stand-in with the subset of the pyserial API scripts use."""
 
     def __init__(self, imu_present=False, responsive=True, boot_banner=True,
-                 timeout=1.0, sleep=time.sleep):
+                 timeout=1.0, sleep=time.sleep, *, pca_fault=None):
         self.imu_present, self.responsive = imu_present, responsive
         self.timeout, self._sleep = timeout, sleep
         self.gait_running = self.posture_logging = False
@@ -67,6 +98,11 @@ class MockNano:
         self.servo = {}  # ch -> last commanded deg (unclamped, as sent)
         self._buf, self._truncated, self._out = "", False, b""
         self.is_open = True
+        self._pca_fault = pca_fault
+        if pca_fault is not None:
+            pca_fault._boot()
+            # Model the current sketch's neutral writes after either probe result.
+            self._record_pca_writes(SERVO_COUNT)
         if boot_banner:
             self._println(HELP)
 
@@ -101,7 +137,16 @@ class MockNano:
     def close(self):
         self.is_open = False
 
+    def gait_tick(self):
+        """Simulate one scheduled gait update for the opt-in PCA prototype."""
+        if self.gait_running:
+            self._record_pca_writes(SERVO_COUNT)
+
     # ----- firmware behaviour -----
+    def _record_pca_writes(self, count):
+        if self._pca_fault is not None:
+            self._pca_fault._record_writes(count)
+
     def _println(self, text):
         if self.responsive:
             self._out += text.encode("latin-1") + b"\r\n"  # Serial.println ends with CR LF
@@ -123,9 +168,11 @@ class MockNano:
         cmd = line[0]
         if cmd == "n":
             self.gait_running = False
+            self._record_pca_writes(SERVO_COUNT)
             self._println("neutral")
         elif cmd == "c":
             self.gait_running = False
+            self._record_pca_writes(SERVO_COUNT)
             self._println("center")
         elif cmd == "g":
             self.gait_running = not self.gait_running
@@ -146,11 +193,12 @@ class MockNano:
     def _set_servo(self, args):  # parseServoArgs(): strtol ch in 0..7, then finite strtod deg
         m = _INT.match(args)
         deg = _strtod(args[m.end():])[0] if m else None
-        if deg is None or not 0 <= int(m.group(1)) < 8 or not _finite_as_float(deg):
+        if deg is None or not 0 <= int(m.group(1)) < SERVO_COUNT or not _finite_as_float(deg):
             self._println(SERVO_USAGE)
             return
         self.gait_running = False
         self.servo[int(m.group(1))] = deg
+        self._record_pca_writes(1)
         self._println("set")
 
     def _set_gait(self, args):  # setGaitParams(): all three valid or nothing changes

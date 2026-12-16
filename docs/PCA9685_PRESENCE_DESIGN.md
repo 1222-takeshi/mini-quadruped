@@ -192,6 +192,22 @@ No hardware is needed for any item below.
    ACK-but-ignore, and the Wire timeout on real silicon. These stay
    manual Stage A checks and are not claimed here.
 
+### Opt-in host prototype
+
+`MockNano(pca_fault=PcaFaultPrototype(...))` accepts injected boot probe and
+write outcomes via `pca_present` and `pca_write_ok`. The mock records the
+boot result and latches a failed write in Python state. Each test supplies
+its own `counter_max` to exercise saturation. Constructing a new mock
+samples the next boot result and clears the latch before the boot writes.
+The prototype follows the current sketch's boot write sequence for either
+probe result. Call `gait_tick()` to model one scheduled update while gait is
+running.
+
+Run `python3 tools/test_pca_fault_mock.py` to exercise the transitions and
+compare serial output against the default mock. Status wording, acceptance
+criteria, and firmware decisions remain open. The prototype simulates
+returned outcomes only. Bus timing, stalls, and PWM output need hardware.
+
 ## 8. Recommendation
 
 Adopt **B with P1**, in two small steps, A first:
