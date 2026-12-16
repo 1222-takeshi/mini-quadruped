@@ -10,6 +10,8 @@ from pathlib import Path
 
 SOFTWARE = Path(__file__).resolve().parents[1]
 CASES = ("n>d", "n>L", "d>L", "L>d", "d>S")
+HELD = ("c", "s0", "s180", "h0", "h800")
+HELD_CASES = tuple(f"{h}>{t}" for h in HELD for t in ("d", "L"))
 VARIANTS = [("step", 0)] + [(shape, ms) for shape in ("linear", "smooth")
                             for ms in (200, 500, 1000)]
 
@@ -36,13 +38,13 @@ class GaitBlendEvalTest(unittest.TestCase):
 
     def test_row_set(self):
         self.assertEqual(set(self.rows),
-                         {(c, s, d) for c in CASES for s, d in VARIANTS})
+                         {(c, s, d) for c in CASES + HELD_CASES for s, d in VARIANTS})
         self.assertEqual(set(self.refs), {"d", "L", "S"})
 
     def test_step_baseline_matches_transition_report(self):
         # gait_transition_jumps reports 44.224 deg for neutral to a corner gait.
         self.assertEqual(self.rows["n>L", "step", 0][2], 44.224)
-        for case in CASES:
+        for case in CASES + HELD_CASES:
             with self.subTest(case=case):
                 self.assertEqual(self.rows[case, "step", 0][4], 0.0)
 
@@ -50,7 +52,8 @@ class GaitBlendEvalTest(unittest.TestCase):
         for (case, shape, dur), (_, _, _, start_gap, end_gap) in self.rows.items():
             with self.subTest(case=case, shape=shape, dur=dur):
                 if shape == "step":
-                    self.assertGreater(start_gap, 20.0 if case.startswith("n") else 25.0)
+                    self.assertGreater(start_gap, 20.0 if case.startswith("n") else 25.0
+                                       if case in CASES else 30.0)
                 else:
                     self.assertLess(start_gap, 1e-9)
                     self.assertLess(end_gap, 1e-9)
@@ -72,6 +75,29 @@ class GaitBlendEvalTest(unittest.TestCase):
                 step = self.rows[case, "smooth", 1000][2]
                 self.assertGreaterEqual(step, self.refs[cfg] - 1e-3)
                 self.assertLess(step, self.refs[cfg] * 1.2)
+
+    def test_existing_rows_unchanged(self):
+        # Spot values from before held-pose starts were added.
+        self.assertEqual(self.rows["n>d", "linear", 500][2], 2.400)
+        self.assertEqual(self.rows["n>d", "smooth", 500][2], 2.355)
+        self.assertEqual(self.rows["n>L", "linear", 500][2], 6.101)
+        self.assertEqual(self.rows["n>L", "smooth", 500][2], 5.634)
+
+    def test_held_starts_reduce_max_step(self):
+        for case in HELD_CASES:
+            baseline = self.rows[case, "step", 0][2]
+            for shape in ("linear", "smooth"):
+                for ms in (200, 500, 1000):
+                    with self.subTest(case=case, shape=shape, dur=ms):
+                        self.assertLess(self.rows[case, shape, ms][2], baseline / 3)
+
+    def test_held_pose_distance_ordering(self):
+        # The unblended jump follows how far the held pose is from the gait.
+        step = lambda case: self.rows[case, "step", 0][2]
+        self.assertGreater(step("s0>d"), step("c>d"))
+        self.assertGreater(step("c>d"), step("n>d"))
+        self.assertGreater(step("c>d"), step("h0>d"))
+        self.assertEqual(step("h0>d"), step("h800>d"))
 
 
 if __name__ == "__main__":

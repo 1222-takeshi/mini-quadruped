@@ -109,7 +109,10 @@ const unsigned long BLEND_MS; // compile-time; value not chosen here
   phase, as in the host's `n` source. The host only evaluates the held pose
   being neutral. Starting from `c` (all raw 90), from an `s` pose, or from the
   last frame of a stopped gait is the same math with a larger or different
-  distance, but no host row covers those. They need rows before any claim.
+  distance. The host tool now has rows for `c`, two single-servo `s` poses
+  (channel 1 at 0 and 180), and gait `d` frames held at 0 and 800 ms, each
+  blended to `d` and `L` (case names such as `c>d`). The rows are kinematic
+  only and cover no other `s` combination or stop phase.
 - Existing issue, out of scope: `2^32 mod 1600 = 896`, so `now % CYCLE_MS` has a
   phase discontinuity when `millis()` wraps (about 49.7 days of uptime). A blend
   does not hide it.
@@ -214,8 +217,12 @@ on a real Nano is the measurement, and it is not done or claimed here.
 
 - **Evidence is kinematic.** No servo, load, or timing effect is included, so
   the table in section 1 does not say a blend is needed, safe, or sufficient.
-- **Unevaluated starts.** Held poses other than neutral (`c`, `s`, a stopped
-  gait frame) have no host rows. Stopping and gait-to-neutral have none either.
+- **Partly evaluated starts.** Host rows now exist for `c`, two single-servo
+  `s` poses, and two stopped-gait frames (see section 5). Other `s` poses and
+  stop phases have none. Stopping and gait-to-neutral have none either.
+  The unblended jump from `c` to `d` is 60.593 degrees and from the `s` poses
+  up to 150.593, so a held-pose start is farther than the neutral start
+  (24.770). These are host numbers, not a limit or an acceptance criterion.
 - **`u` during a blend** has three candidates: pending slot (preferred above,
   delays the effect), restart from a snapshot of the live output (continuous,
   but the source is then a held pose and not the moving gait the host
@@ -241,7 +248,7 @@ decision does adopt it, the following shape: option B (the one with host
 evidence), a single `setServoAngle()` write path that records `servoCmd`,
 blend only at `g` start and `u` while running, immediate `n`/`c`/`s`/`g`-off
 as today, a latest-wins `pending` slot for `u` during a blend, a compile-time
-duration, and no protocol change. Before any implementation PR: add host rows
-for held-pose starts other than neutral, measure compiled size, measure tick
+duration, and no protocol change. Before any implementation PR: review the
+held-pose host rows (extend them if other poses matter), measure compiled size, measure tick
 time on a Nano, and have the owner choose duration, shape, and the acceptance
 criteria this note deliberately leaves undefined.
