@@ -80,6 +80,35 @@ STEPS = [
 OPTIONAL = {"session_note"}
 
 
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+# Type-only checks for stored answers (ranges/criteria are enforced when answering).
+_ANSWER_TYPES = {
+    "int": (lambda v: isinstance(v, int) and not isinstance(v, bool), "a whole number"),
+    "yn": (lambda v: isinstance(v, bool), "true or false"),
+    "usb": (lambda v: isinstance(v, str), "a string"),
+    "text": (lambda v: isinstance(v, str), "a string"),
+    "pos": (_is_num, "a finite number"),
+}
+
+
+def check_answer_types(answers, path):
+    """Raise ValueError naming the first wrong-typed stored answer; never modifies anything."""
+    for step_id, kind, _ in STEPS:
+        if kind in ("mm", "mm3"):
+            if kind == "mm3" and step_id + "_samples" in answers:
+                v = answers[step_id + "_samples"]
+                if not (isinstance(v, list) and all(_is_num(x) for x in v)):
+                    raise ValueError(f"{path}: '{step_id}_samples' must be a list of numbers")
+            continue
+        if step_id in answers:
+            ok, want = _ANSWER_TYPES[kind]
+            if not ok(answers[step_id]):
+                raise ValueError(f"{path}: answer '{step_id}' must be {want}, got {json.dumps(answers[step_id])}")
+
+
 class Quit(Exception):
     pass
 
@@ -161,6 +190,7 @@ class Session:
                 raise ValueError(f"failed to load {self.notes_path}: {exc}") from exc
             if not isinstance(notes, dict) or not isinstance(notes.get("answers"), dict):
                 raise ValueError(f"{self.notes_path} is not a session notes file")
+            check_answer_types(notes["answers"], self.notes_path)
             self.answers = notes["answers"]
 
     def done(self, step_id, kind):

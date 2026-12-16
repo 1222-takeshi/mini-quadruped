@@ -146,6 +146,22 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual(rec.main(["--dir", str(self.dir)], input_fn=Feed([])), 1)
         self.assertEqual((self.dir / rec.MEAS_FILE).read_text(), bad)
 
+    def test_wrong_typed_notes_answers_error_without_modifying(self):
+        bad_values = {
+            "servos_healthy": "7", "servo_count": True, "horns_screws_complete": "yes",
+            "nano_usb_chip": 5, "session_note": ["x"], "flange_ear_to_ear_mm": "32.5",
+            "servo_lead_length_mm": None, "servo_body_l_samples": "22.1",
+        }
+        for key, value in bad_values.items():
+            with self.subTest(key=key):
+                self.dir.mkdir(exist_ok=True)
+                text = json.dumps({"schema": rec.NOTES_SCHEMA, "answers": {key: value}})
+                (self.dir / rec.NOTES_FILE).write_text(text)
+                for argv in (["--dir", str(self.dir), "--check"], ["--dir", str(self.dir)]):
+                    self.assertEqual(rec.main(argv, input_fn=Feed([])), 1)
+                self.assertEqual((self.dir / rec.NOTES_FILE).read_text(), text)
+                self.assertFalse((self.dir / rec.MEAS_FILE).exists())
+
     def test_output_works_with_apply_path(self):
         self.run_rec(answers_for(self.sample))
         self.assertEqual(set(json.loads((self.dir / rec.MEAS_FILE).read_text())), set(apply_m.RANGES))
