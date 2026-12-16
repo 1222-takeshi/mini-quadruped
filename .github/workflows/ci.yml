@@ -51,6 +51,9 @@ jobs:
       - name: Test large quadruped knee drive calculations
         run: python3 tools/test_large_knee_drive.py
 
+      - name: Test large quadruped concept diagram
+        run: python3 tools/test_make_large_concept_diagram.py
+
       - name: Test Session 1 arrival recorder
         run: python3 tools/test_session1_recorder.py
 
