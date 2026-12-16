@@ -68,6 +68,13 @@ Source gait(const char* id, double stride, double duty, double turn) {
     return {id, generate_cycle(cfg)};
 }
 
+// Held pose with one servo overridden, as the sketch's `s <ch> <deg>` writes it.
+Source servo_pose(const char* id, const Frame& base, int channel, double deg) {
+    Frame f = base;
+    f[channel] = deg;
+    return {id, Cycle(kCycleMs, f)};
+}
+
 const Frame& at(const Source& s, int ms) {
     return s.cycle[((ms % kCycleMs) + kCycleMs) % kCycleMs];
 }
@@ -144,6 +151,14 @@ int main() {
 
     std::printf("Gait blend evaluation (CYCLE_MS=%d, UPDATE_MS=%d, grid=1 ms)\n", kCycleMs,
                 kUpdateMs);
+    // Held poses reachable from the serial commands: `c` (all raw 90), `s 1 <deg>`
+    // on top of neutral, and the frame a stopped gait (`g` off) leaves in place.
+    const Source ctr{"c", Cycle(kCycleMs, Frame{90, 90, 90, 90, 90, 90, 90, 90})};
+    const Source s0 = servo_pose("s0", n.cycle[0], 1, 0.0);
+    const Source s180 = servo_pose("s180", n.cycle[0], 1, 180.0);
+    const Source h0{"h0", Cycle(kCycleMs, clamped(at(d, 0)))};
+    const Source h800{"h800", Cycle(kCycleMs, clamped(at(d, 800)))};
+
     std::puts("cfg d default, L stride 60 duty 0.40 turn +0.60, S stride 10 duty 0.75 turn -0.60");
     std::puts("ref  Cfg   Joint    Step(deg)");
     for (const Source* g : {&d, &l, &s}) reference(*g);
@@ -159,5 +174,13 @@ int main() {
     for (const Case& c : {Case{"n>d", &n, &d}, Case{"n>L", &n, &l}, Case{"d>L", &d, &l},
                           Case{"L>d", &l, &d}, Case{"d>S", &d, &s}}) {
         for (const Variant& v : variants) evaluate(c.name, *c.from, *c.to, v);
+    }
+    // Held-pose starts other than neutral. Appended after the rows above.
+    std::puts("held c all raw 90; s0/s180 neutral with ch1 set to 0/180 deg; h0/h800 gait d frame at 0/800 ms");
+    for (const Source* h : {&ctr, &s0, &s180, &h0, &h800}) {
+        for (const Source* t : {&d, &l}) {
+            const std::string name = h->id + ">" + t->id;
+            for (const Variant& v : variants) evaluate(name.c_str(), *h, *t, v);
+        }
     }
 }

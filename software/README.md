@@ -123,6 +123,14 @@ fully-weighted command and the target trajectory. The gaps are zero by
 construction for a blend and show the baseline's jump for `step`. `ref` rows
 give each gait's own largest one-update step as a reference scale.
 
+A second block of rows starts from held poses other than neutral that the
+sketch's serial commands can leave in place, blending to `d` or `L`: `c` (all
+servos raw 90), `s0` and `s180` (neutral with channel 1 set to 0 or 180 by
+`s 1 <deg>`), and `h0` and `h800` (the frame of gait `d` at 0 or 800 ms, as left
+by `g` off). Case names read `<held>><target>`, for example `c>d`. The earlier
+rows and model are unchanged. Other `s` combinations and held frames at other
+phases are not covered.
+
 This is a kinematic comparison only. It changes no firmware, sets no
 acceptance limit, and says nothing about safety, servo tracking, or whether to
 adopt a blend.
