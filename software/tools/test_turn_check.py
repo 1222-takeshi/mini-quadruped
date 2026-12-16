@@ -7,6 +7,8 @@ calls the same gait functions. A second build links the tool to a small gait
 stub so the yaw and servo-range branches can be driven with chosen values.
 """
 import math
+import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -15,7 +17,7 @@ from pathlib import Path
 
 SOFTWARE = Path(__file__).resolve().parent.parent
 LIB_SRC = [str(SOFTWARE / n) for n in ("leg_ik.cpp", "gait.cpp", "posture.cpp")]
-FLAGS = ["g++", "-std=c++17", "-Wall", "-Wextra", "-O2", f"-I{SOFTWARE}"]
+FLAGS = shlex.split(os.environ.get("CXXFLAGS", "-std=c++17 -Wall -Wextra -O2"))
 TURNS = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]
 STRIDE, TREAD = 36.0, 72.0  # GaitConfig default stride, turn_check tread
 HEADER = ("Turn   FL (mm)   RL (mm)   FR (mm)   RR (mm)   Yaw (deg/cycle)"
@@ -99,11 +101,12 @@ class TurnCheckTest(unittest.TestCase):
         for out, srcs in ((cls.tool, [tool_src, *LIB_SRC]),
                           (t / "probe", [t / "probe.cpp", *LIB_SRC]),
                           (cls.stub_tool, [tool_src, t / "stub.cpp"])):
-            r = run(FLAGS + srcs + ["-o", out])
+            r = run(["g++", *FLAGS, f"-I{SOFTWARE}", *srcs, "-o", out])
             assert r.returncode == 0, r.stderr
         cls.out = run([cls.tool])
-        cls.probe = [list(map(float, l.split())) for l in
-                     run([t / "probe"]).stdout.splitlines()]
+        probe = run([t / "probe"])
+        assert probe.returncode == 0, probe.stderr
+        cls.probe = [list(map(float, line.split())) for line in probe.stdout.splitlines()]
 
     @classmethod
     def tearDownClass(cls):
@@ -113,13 +116,15 @@ class TurnCheckTest(unittest.TestCase):
         return [l.split() for l in text.splitlines()[2:]]
 
     def test_table_is_unchanged_and_deterministic(self):
-        self.assertEqual(self.out.returncode, 0)
+        self.assertEqual(self.out.returncode, 0, self.out.stderr)
         self.assertEqual(self.out.stderr, "")
         lines = self.out.stdout.splitlines()
         self.assertEqual(lines[0], "Turning analysis with default gait settings (tread 72 mm)")
         self.assertEqual(lines[1], HEADER)
         self.assertEqual(lines[2:], GOLDEN)
-        self.assertEqual(run([self.tool]).stdout, self.out.stdout)
+        r = run([self.tool])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, self.out.stdout)
 
     def test_travel_follows_per_side_stride_scaling(self):
         for turn, row, probe in zip(TURNS, self.rows(self.out.stdout), self.probe):
@@ -145,7 +150,7 @@ class TurnCheckTest(unittest.TestCase):
 
     def test_branches_with_stub_values(self):
         r = run([self.stub_tool])
-        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.returncode, 0, r.stderr)
         rows = self.rows(r.stdout)
         self.assertEqual(len(rows), len(TURNS))
         verdicts = [" ".join(row[7:]) for row in rows]

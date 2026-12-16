@@ -5,6 +5,8 @@ Builds the tool and a tiny probe linked against the same gait sources, then
 checks the generated SVG against gait.cpp's own foot_position(). No golden
 SVG is stored; all output goes to a temporary directory.
 """
+import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -62,17 +64,21 @@ class GaitPlotTest(unittest.TestCase):
         t = Path(cls.tmp.name)
         probe_src = t / "probe.cpp"
         probe_src.write_text(PROBE)
-        flags = ["g++", "-std=c++17", "-Wall", "-Wextra", f"-I{SOFTWARE}"]
+        flags = shlex.split(os.environ.get("CXXFLAGS", "-std=c++17 -Wall -Wextra"))
         cls.tool = t / "gait_plot"
         for out, srcs in ((cls.tool, [SOFTWARE / "tools/gait_plot.cpp"]),
                           (t / "probe", [probe_src])):
-            r = run(flags + [str(s) for s in srcs] + LIB_SRC + ["-o", str(out)])
+            r = run(["g++", *flags, f"-I{SOFTWARE}", *map(str, srcs), *LIB_SRC,
+                     "-o", str(out)])
             assert r.returncode == 0, r.stderr
         cls.svg_path = t / "a.svg"
-        assert run([str(cls.tool), str(cls.svg_path)]).returncode == 0
+        plot = run([str(cls.tool), str(cls.svg_path)])
+        assert plot.returncode == 0, plot.stderr
         cls.root = ET.parse(cls.svg_path).getroot()
         cls.probe = {"T": {}, "P": {}}
-        for line in run([str(t / "probe")]).stdout.splitlines():
+        probe = run([str(t / "probe")])
+        assert probe.returncode == 0, probe.stderr
+        for line in probe.stdout.splitlines():
             k, *rest = line.split()
             if k == "H":
                 cls.hip_height = float(rest[0])
@@ -98,7 +104,8 @@ class GaitPlotTest(unittest.TestCase):
 
     def test_deterministic_output(self):
         second = Path(self.tmp.name) / "b.svg"
-        self.assertEqual(run([str(self.tool), str(second)]).returncode, 0)
+        r = run([str(self.tool), str(second)])
+        self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(second.read_bytes(), self.svg_path.read_bytes())
 
     def test_tracks_match_foot_position(self):
@@ -133,13 +140,14 @@ class GaitPlotTest(unittest.TestCase):
 
     def test_default_output_path(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(run([str(self.tool)], cwd=d).returncode, 0)
+            r = run([str(self.tool)], cwd=d)
+            self.assertEqual(r.returncode, 0, r.stderr)
             self.assertTrue((Path(d) / "gait.svg").is_file())
 
     def test_unwritable_path_fails(self):
         missing = Path(self.tmp.name) / "no_such_dir" / "x.svg"
         r = run([str(self.tool), str(missing)])
-        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.returncode, 1, r.stderr)
         self.assertTrue(r.stderr)
         self.assertFalse(missing.exists())
 

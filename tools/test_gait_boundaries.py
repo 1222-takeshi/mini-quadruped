@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the BRINGUP.md u boundaries in the serial mock and host gait model."""
 import itertools
+import os
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -68,9 +70,10 @@ class HostBoundaryTest(unittest.TestCase):
         build_dir = tempfile.TemporaryDirectory()
         cls.addClassCleanup(build_dir.cleanup)
         cls.probe = Path(build_dir.name) / "gait_boundary_probe"
+        flags = shlex.split(os.environ.get("CXXFLAGS", "-std=c++17 -Wall -Wextra -O2"))
         subprocess.run(
             [
-                "g++", "-std=c++17", "-Wall", "-Wextra", "-O2",
+                "g++", *flags,
                 str(SOFTWARE / "tests/gait_boundary_probe.cpp"),
                 str(SOFTWARE / "gait.cpp"),
                 str(SOFTWARE / "leg_ik.cpp"),
