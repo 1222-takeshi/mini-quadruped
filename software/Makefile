@@ -9,7 +9,7 @@ TEST_BIN := tests/test_main
 
 all: $(TEST_BIN)
 
-.PHONY: gait-transition-jumps
+.PHONY: gait-transition-jumps gait-blend-eval
 
 %.o: %.cpp %.hpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -50,6 +50,10 @@ gait-transition-jumps: tools/gait_transition_jumps.cpp gait.cpp leg_ik.cpp
 	$(CXX) $(CXXFLAGS) $^ -o tools/gait_transition_jumps
 	./tools/gait_transition_jumps
 
+gait-blend-eval: tools/gait_blend_eval.cpp gait.cpp leg_ik.cpp
+	$(CXX) $(CXXFLAGS) $^ -o tools/gait_blend_eval
+	./tools/gait_blend_eval
+
 urdf:
 	python3 ../tools/make_urdf.py
 
@@ -58,4 +62,4 @@ check-urdf:
 
 clean:
 	rm -f $(LIB_OBJ) tests/test_main.o $(TEST_BIN) tools/stability_check tools/gait_plot tools/gait_sweep tools/turn_check tools/servo_command_rates
-	rm -f tools/gait_transition_jumps
+	rm -f tools/gait_transition_jumps tools/gait_blend_eval

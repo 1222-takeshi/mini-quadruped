@@ -105,3 +105,24 @@ The host model uses stock geometry and calibration, double-precision gait
 and IK, and the sketch's 0–180° command clamp. The maxima cover the listed
 configurations and timing model. They omit intermediate `u` values, loop
 jitter, PWM quantization, and hardware motion under load.
+
+## Gait blend evaluation (prototype)
+
+Run `make -C software gait-blend-eval` to compare a few explicit host-side
+blends between two command trajectories: a linear and a smoothstep weight at
+200, 500, and 1000 ms, against the unblended `step` baseline. Cases are
+neutral to the default gait (`n>d`), neutral to a large-stride gait (`n>L`),
+and parameter changes between the default, large (`L`), and small (`S`)
+configurations. Blends interpolate clamped servo commands at the 20 ms update
+tick, with both trajectories read at the same absolute millisecond phase.
+
+Each row lists the worst per-update command step in degrees over every 1 ms
+start phase, plus start and end gaps: the largest difference between the
+first blended command and the source trajectory, and between the first
+fully-weighted command and the target trajectory. The gaps are zero by
+construction for a blend and show the baseline's jump for `step`. `ref` rows
+give each gait's own largest one-update step as a reference scale.
+
+This is a kinematic comparison only. It changes no firmware, sets no
+acceptance limit, and says nothing about safety, servo tracking, or whether to
+adopt a blend.
