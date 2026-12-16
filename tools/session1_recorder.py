@@ -176,14 +176,23 @@ def _write_json(path, data):
     os.replace(tmp, path)
 
 
+def _record_exists(path):
+    """Treat a missing record as optional and propagate other path errors."""
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 class Session:
     def __init__(self, directory):
         self.dir = Path(directory)
         self.meas_path, self.notes_path = self.dir / MEAS_FILE, self.dir / NOTES_FILE
         self.meas, self.answers = {}, {}
-        if self.meas_path.exists():
+        if _record_exists(self.meas_path):
             self.meas = apply_m.load_and_validate(self.meas_path)  # ValueError on bad content
-        if self.notes_path.exists():
+        if _record_exists(self.notes_path):
             notes = apply_m.load_json(self.notes_path)
             if not isinstance(notes, dict) or not isinstance(notes.get("answers"), dict):
                 raise ValueError(f"{self.notes_path} is not a session notes file")
@@ -269,7 +278,7 @@ def main(argv=None, input_fn=input, out=print):
         if args.check:
             return 0 if Session(args.dir).report(out) else 2
         return run(args.dir, input_fn, out)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

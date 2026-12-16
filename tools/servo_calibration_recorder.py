@@ -117,7 +117,11 @@ class Record:
         self.dir = Path(directory)
         self.path = self.dir / RECORD_FILE
         self.data = {"schema": SCHEMA, "transport": TRANSPORT, "channels": {}}
-        if self.path.exists():
+        try:
+            self.path.stat()
+        except FileNotFoundError:
+            pass
+        else:
             def unique_object(pairs):
                 result = {}
                 for key, value in pairs:
@@ -128,7 +132,7 @@ class Record:
 
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
-            except (OSError, json.JSONDecodeError, RecursionError) as exc:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
                 raise ValueError(f"failed to load {self.path}: {exc}") from exc
             if (not isinstance(data, dict) or data.get("schema") != SCHEMA
                     or not isinstance(data.get("channels"), dict)):
@@ -294,7 +298,7 @@ def main(argv=None, input_fn=input, out=print):
         if args.check:
             return 0 if Record(args.dir).report(out) else 2
         return run(args.dir, MockNano(), input_fn, out)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

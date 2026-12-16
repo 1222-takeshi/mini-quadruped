@@ -122,3 +122,6 @@ jobs:
 
       - name: Test CI workflow static consistency
         run: python3 tools/test_ci_workflow_static.py
+
+      - name: Test record tool filesystem errors
+        run: python3 tools/test_record_tool_errors.py
