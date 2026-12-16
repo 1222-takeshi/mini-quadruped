@@ -50,3 +50,34 @@ intact. The C++ host model samples a full cycle for the same inputs using
 default geometry and calibration, checking foot reachability and finite
 servo commands at 400 phases. The bring-up guide covers hardware clearance
 and calibrated servo-range checks.
+
+## Servo command rates
+
+Run `make -C software servo-command-rates` from the repository root. The
+report gives the sampled minimum and maximum command angle, largest absolute
+step between adjacent commands, and that step divided by the nominal update
+interval, for each hip and knee on all four legs.
+
+The host C++ gait and IK sample 80 phases from phase zero at the
+[Nano sketch's](firmware/quadruped_nano/quadruped_nano.ino) nominal timing
+(1,600 ms per cycle, 20 ms per update), including the last-to-first step.
+The cases use default geometry and calibration with the default gait
+(36 mm stride, 0.5 duty, zero turn) and all eight combinations of the
+[documented runtime endpoints](../docs/BRINGUP.md) (10 or 60 mm stride,
+0.4 or 0.75 duty, −0.6 or +0.6 turn).
+
+| Joint (all legs at defaults) | Default range (deg) | Default max step (deg) | Default max rate (deg/s) |
+| --- | ---: | ---: | ---: |
+| Hip | 38.271–69.283 | 1.468 | 73.396 |
+| Knee | 122.214–150.593 | 2.349 | 117.459 |
+
+The largest sampled corner step is 8.115 deg (405.747 deg/s) for the
+knees on the longer-stride side at 60 mm stride, 0.75 duty, and either
+turn endpoint.
+
+These are discrete, steady-gait kinematic command estimates before firmware
+angle clamping and PWM conversion. The fixed phase grid omits loop jitter,
+other update phase alignments, startup and stop transitions, and mid-cycle
+parameter changes. The reported extrema apply to the sampled cases.
+Physical speed, tracking under load, and mechanical clearance require
+separate measurements.
