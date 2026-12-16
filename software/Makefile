@@ -9,6 +9,8 @@ TEST_BIN := tests/test_main
 
 all: $(TEST_BIN)
 
+.PHONY: gait-transition-jumps
+
 %.o: %.cpp %.hpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -44,6 +46,10 @@ servo-command-rates: tools/servo_command_rates.cpp gait.cpp leg_ik.cpp
 	$(CXX) $(CXXFLAGS) $^ -o tools/servo_command_rates
 	./tools/servo_command_rates
 
+gait-transition-jumps: tools/gait_transition_jumps.cpp gait.cpp leg_ik.cpp
+	$(CXX) $(CXXFLAGS) $^ -o tools/gait_transition_jumps
+	./tools/gait_transition_jumps
+
 urdf:
 	python3 ../tools/make_urdf.py
 
@@ -52,3 +58,4 @@ check-urdf:
 
 clean:
 	rm -f $(LIB_OBJ) tests/test_main.o $(TEST_BIN) tools/stability_check tools/gait_plot tools/gait_sweep tools/turn_check tools/servo_command_rates
+	rm -f tools/gait_transition_jumps

@@ -132,6 +132,9 @@ jobs:
       - name: Test servo command rate analysis
         run: python3 software/tools/test_servo_command_rates.py
 
+      - name: Test gait command transitions
+        run: python3 software/tools/test_gait_transition_jumps.py
+
       - name: Test local Markdown links and repository paths
         run: python3 tools/test_doc_links.py
 
