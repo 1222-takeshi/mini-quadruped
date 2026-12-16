@@ -1,9 +1,13 @@
 # Numeric Calibration Offset Record: Design Note
 
-**Status: design only.** This note changes no schema, recorder or preview
-behavior, firmware, C++ config, or acceptance criterion, and makes no claim
-about real hardware. `servo-calibration-record/1` stays as it is. Everything
-below is derived from the current sources: `tools/servo_calibration_recorder.py`,
+**Status: read-only prototype for synthetic v2 records.** Run
+`python3 tools/servo_calibration_v2_preview.py --dir DIR` with a synthetic
+`calibration.json`. Exit 0 means the offset preview is complete, 2 means
+validation found a problem or missing input, and 1 means the file could
+not be loaded as a synthetic v2 record. For v1 records, use the existing
+recorder and preview.
+
+Everything below is derived from the current sources: `tools/servo_calibration_recorder.py`,
 `tools/servo_calibration_preview.py`, `software/gait.hpp` / `gait.cpp`,
 `software/firmware/quadruped_nano/quadruped_nano.ino`,
 `software/check_params.py`, [BRINGUP.md](BRINGUP.md#stage-b---per-servo-calibration-issue-4)
