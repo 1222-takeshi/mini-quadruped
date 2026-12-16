@@ -203,6 +203,15 @@ class ApplyMeasurementsTest(unittest.TestCase):
         self.assertTrue(err.startswith("ERROR: servo_body_l: "))
         self.assertEqual(self.parts.read_bytes(), before)
 
+    def test_duplicate_measurements_rejected_before_applying(self):
+        path = self.record(None, r'{"servo_body_l": 22, "\u0073ervo_body_l": 23}')
+        before = {p: p.read_bytes() for p in (path, self.parts)}
+        code, out, err = self.run_main(path)
+        self.assertEqual((code, out, self.checks), (1, "", []))
+        self.assertIn(str(path), err)
+        self.assertIn("duplicate JSON key 'servo_body_l'", err)
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+
 
 if __name__ == "__main__":
     unittest.main()

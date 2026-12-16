@@ -184,12 +184,21 @@ def validate(data):
     keys(remaining, (), "root")
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", nargs="?", type=Path, default=ROOT / "simulation/large_quadruped.json")
     args = parser.parse_args()
     try:
-        validate(json.loads(args.inputs.read_text(encoding="utf-8")))
+        validate(json.loads(args.inputs.read_text(encoding="utf-8"), object_pairs_hook=unique_object))
     except (OSError, ValueError, SyntaxError, KeyError, OverflowError, RecursionError) as error:
         parser.exit(1, f"{args.inputs}: {error}\n")
     print(f"{args.inputs}: valid large quadruped desk feasibility inputs")

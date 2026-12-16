@@ -294,6 +294,33 @@ class RecorderTest(unittest.TestCase):
         self.nano.readline.assert_not_called()
         self.nano.write.assert_not_called()
 
+    def test_duplicate_keys_stop_check_and_resume_without_writes_or_commands(self):
+        self.dir.mkdir()
+        path = self.dir / rec.RECORD_FILE
+        prefix = '{"schema": ' + json.dumps(rec.SCHEMA) + ', "channels": '
+        cases = (
+            ('{}, "channels": {}}', "channels"),
+            ('{"FL_hip": {}, "FL_hip": {}}}', "FL_hip"),
+            ('{"FL_hip": {"commands": {"center": {"command": "s 0 90", '
+             '"expected": "set", "reply": "set", "status": "ok", "status": "ok"}}}}}', "status"),
+        )
+        self.nano.readline = Mock(wraps=self.nano.readline)
+        for suffix, key in cases:
+            contents = (prefix + suffix).encode("utf-8")
+            path.write_bytes(contents)
+            for flags in ([], ["--check"]):
+                with self.subTest(key=key, flags=flags):
+                    err, feed = io.StringIO(), Feed([])
+                    with contextlib.redirect_stderr(err), patch.object(rec, "MockNano", return_value=self.nano):
+                        code = rec.main(["--dir", str(self.dir), *flags], input_fn=feed, out=self.lines.append)
+                    self.assertEqual((code, feed.prompts), (1, []))
+                    self.assertIn(str(path), err.getvalue())
+                    self.assertIn(f"duplicate JSON key {key!r}", err.getvalue())
+                    self.assertEqual(path.read_bytes(), contents)
+                    self.assertEqual(list(self.dir.iterdir()), [path])
+        self.nano.readline.assert_not_called()
+        self.nano.write.assert_not_called()
+
     def test_unlabeled_legacy_record_can_resume(self):
         self.assertEqual(self.run_rec(["quit"])[0], 2)
         path = self.dir / rec.RECORD_FILE

@@ -184,10 +184,7 @@ class Session:
         if self.meas_path.exists():
             self.meas = apply_m.load_and_validate(self.meas_path)  # ValueError on bad content
         if self.notes_path.exists():
-            try:
-                notes = json.loads(self.notes_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                raise ValueError(f"failed to load {self.notes_path}: {exc}") from exc
+            notes = apply_m.load_json(self.notes_path)
             if not isinstance(notes, dict) or not isinstance(notes.get("answers"), dict):
                 raise ValueError(f"{self.notes_path} is not a session notes file")
             check_answer_types(notes["answers"], self.notes_path)

@@ -118,8 +118,16 @@ class Record:
         self.path = self.dir / RECORD_FILE
         self.data = {"schema": SCHEMA, "transport": TRANSPORT, "channels": {}}
         if self.path.exists():
+            def unique_object(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError(f"failed to load {self.path}: duplicate JSON key {key!r}")
+                    result[key] = value
+                return result
+
             try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
+                data = json.loads(self.path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
             except (OSError, json.JSONDecodeError, RecursionError) as exc:
                 raise ValueError(f"failed to load {self.path}: {exc}") from exc
             if (not isinstance(data, dict) or data.get("schema") != SCHEMA
