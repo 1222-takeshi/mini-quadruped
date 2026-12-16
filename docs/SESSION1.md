@@ -95,6 +95,8 @@ Repeat the following in session order for each leg — **FL** (hip ch 0, knee ch
 - [ ] `[pm]` Send `n` over serial after re-flashing.
 - [ ] `[user]` Verify all four legs now match the reference neutral pose (`x = 0`, `z = 95 mm`, hip `-33.5 deg`, knee `+60.8 deg`) with no binding or continuous buzz.
 
+**Optional hardware-free recorder:** `python3 tools/servo_calibration_recorder.py` walks channels 0–7 in the checklist order, sends only the documented `s <ch> <deg>` / `n` commands to the bundled Nano mock (it does not open a serial port, flash, or send `g`), and records replies plus your observed direction, offset, and safe min/max range notes in `calibration_record/calibration.json`. The record is marked `"transport": "mock"`; mock replies are not hardware confirmation. It saves after every step, can be resumed after a skipped step, `quit`, or interruption, and `--check` reports missing steps without prompting. It does not compute offsets, safe-range limits, or acceptance; enter final values in the firmware and C++ config per the checklist.
+
 **Stop conditions (Section 2):**
 - Servo buzz that does not stop (horn pushing a mechanical stop or link binding) — immediately send `c` or disconnect battery, refit the horn one spline tooth over, and log on Issue #4.
 - Smell, heat on any servo/UBEC, or brown-out Nano resets during sweeps — stop, disconnect battery, and record on Issue #4.
