@@ -42,6 +42,9 @@ jobs:
       - name: Test large quadruped simulation input validator
         run: python3 tools/test_check_large_sim_inputs.py
 
+      - name: Test large quadruped simulation input reproducibility
+        run: python3 tools/test_large_sim_inputs_reproducibility.py
+
       - name: Check large quadruped torque profile
         run: python3 tools/large_torque_profile.py --check
 

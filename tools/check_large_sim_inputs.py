@@ -20,7 +20,12 @@ def require(condition, message):
 
 
 def number(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    if type(value) not in (int, float):
+        return False
+    try:  # integers beyond float range raise OverflowError here
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
 
 
 def keys(value, expected, label):
@@ -185,7 +190,7 @@ def main():
     args = parser.parse_args()
     try:
         validate(json.loads(args.inputs.read_text(encoding="utf-8")))
-    except (OSError, ValueError, SyntaxError, KeyError, OverflowError) as error:
+    except (OSError, ValueError, SyntaxError, KeyError, OverflowError, RecursionError) as error:
         parser.exit(1, f"{args.inputs}: {error}\n")
     print(f"{args.inputs}: valid large quadruped desk feasibility inputs")
 
