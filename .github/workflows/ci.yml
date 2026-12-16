@@ -114,6 +114,9 @@ jobs:
       - name: Test Nano serial mock
         run: python3 tools/test_nano_serial_mock.py
 
+      - name: Test host PCA fault prototype
+        run: python3 tools/test_pca_fault_mock.py
+
       - name: Test gait parameter boundaries
         run: python3 tools/test_gait_boundaries.py
 
