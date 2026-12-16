@@ -90,6 +90,9 @@ jobs:
       - name: Test Nano serial mock
         run: python3 tools/test_nano_serial_mock.py
 
+      - name: Test gait parameter boundaries
+        run: python3 tools/test_gait_boundaries.py
+
       - name: Test Session 1 mock serial checks
         run: python3 tools/test_session1_serial_check.py
 

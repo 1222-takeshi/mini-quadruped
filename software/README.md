@@ -41,3 +41,12 @@ offset defaults to -25 deg) all live in `LegGeometry` (`leg_ik.hpp`) and
 `GaitConfig` (`gait.hpp`). After changing parameters, re-run `make test`.
 On the real robot, the per-leg direction/offset values are tuned by
 measurement; the firmware sketch mirrors the same parameter set.
+
+From the repository root, run `python3 tools/test_gait_boundaries.py` to
+exercise the [bring-up guide's `u` limits](../docs/BRINGUP.md).
+The serial mock checks acceptance at each endpoint and all eight corners,
+and checks that values just outside either end leave the stored parameters
+intact. The C++ host model samples a full cycle for the same inputs using
+default geometry and calibration, checking foot reachability and finite
+servo commands at 400 phases. The bring-up guide covers hardware clearance
+and calibrated servo-range checks.
