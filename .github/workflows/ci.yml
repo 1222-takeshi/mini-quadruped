@@ -78,6 +78,9 @@ jobs:
       - name: Test Session 1 mock serial checks
         run: python3 tools/test_session1_serial_check.py
 
+      - name: Test per-servo calibration recorder
+        run: python3 tools/test_servo_calibration_recorder.py
+
       - name: Test torque thermal log summary
         run: python3 tools/test_torque_thermal_log.py
 
