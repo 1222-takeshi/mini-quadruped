@@ -9,6 +9,9 @@ cad/out/
 *.stl
 !docs/**/*.stl
 tools/stability_check
+/software/*.o
+/software/tests/*.o
+/software/tests/test_main
 /software/tools/gait_sweep
 /software/tools/gait_plot
 /software/gait.svg
