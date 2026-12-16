@@ -53,14 +53,23 @@ def load_json(path: Path):
         result = {}
         for key, value in pairs:
             if key in result:
-                raise ValueError(f"failed to load {path}: duplicate JSON key {key!r}")
+                raise ValueError(f"duplicate JSON key {key!r}")
             result[key] = value
         return result
 
     try:
         return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ValueError(f"failed to load {path}: {exc}") from exc
+
+
+def is_finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def load_and_validate(path: Path) -> dict:
@@ -72,7 +81,7 @@ def load_and_validate(path: Path) -> dict:
     for key, val in raw.items():
         if key not in RANGES:
             errors.append(f"unknown key '{key}'")
-        elif isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        elif not is_finite_number(val):
             errors.append(f"{key}: expected a finite number, got {val!r}")
         else:
             fval = float(val)
@@ -87,25 +96,50 @@ def load_and_validate(path: Path) -> dict:
     return validated
 
 
+def _constant_assignment(line, constants):
+    match = ASSIGN_RE.match(line)
+    if match:
+        names = [name.strip() for name in match[1].split(",")]
+        if any(name in constants for name in names):
+            values = [value.strip() for value in match[3].split(",")]
+            if len(values) != len(names):
+                raise ValueError(f"cannot parse constant assignment: {line.strip()}")
+            return match, names, values
+    return None
+
+
+def read_constants(path: Path, constants) -> dict:
+    """Read defaults using the same assignment syntax as the apply step."""
+    defaults = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        assignment = _constant_assignment(line, constants)
+        if assignment is None:
+            continue
+        _, names, values = assignment
+        for name, value in zip(names, values):
+            if name in constants:
+                default = float(value)
+                if not math.isfinite(default):
+                    raise ValueError(f"{path}: {name} must be finite")
+                defaults[name] = default
+    missing = sorted(set(constants) - defaults.keys())
+    if missing:
+        raise ValueError(f"constants not found in {path.name}: {', '.join(missing)}")
+    return defaults
+
+
 def update_make_parts(path: Path, updates: dict) -> list:
     """Rewrite only matching constant assignments in make_parts.py."""
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     found, changes, new_lines = set(), [], []
 
     for line in lines:
-        m = ASSIGN_RE.match(line)
-        if not m:
+        assignment = _constant_assignment(line, updates)
+        if assignment is None:
             new_lines.append(line)
             continue
-        lhs, eq, rhs, comment, eol = m.groups()
-        names = [n.strip() for n in lhs.split(",")]
-        if not any(n in updates for n in names):
-            new_lines.append(line)
-            continue
-
-        vals = [v.strip() for v in rhs.split(",")]
-        if len(vals) != len(names):
-            raise ValueError(f"cannot parse constant assignment: {line.strip()}")
+        match, names, vals = assignment
+        lhs, eq, _, comment, eol = match.groups()
 
         new_vals, changed = [], False
         for name, cur_str in zip(names, vals):

@@ -80,17 +80,13 @@ STEPS = [
 OPTIONAL = {"session_note"}
 
 
-def _is_num(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-
-
 # Type-only checks for stored answers (ranges/criteria are enforced when answering).
 _ANSWER_TYPES = {
     "int": (lambda v: isinstance(v, int) and not isinstance(v, bool), "a whole number"),
     "yn": (lambda v: isinstance(v, bool), "true or false"),
     "usb": (lambda v: isinstance(v, str), "a string"),
     "text": (lambda v: isinstance(v, str), "a string"),
-    "pos": (_is_num, "a finite number"),
+    "pos": (apply_m.is_finite_number, "a finite number"),
 }
 
 
@@ -100,7 +96,7 @@ def check_answer_types(answers, path):
         if kind in ("mm", "mm3"):
             if kind == "mm3" and step_id + "_samples" in answers:
                 v = answers[step_id + "_samples"]
-                if not (isinstance(v, list) and all(_is_num(x) for x in v)):
+                if not (isinstance(v, list) and all(map(apply_m.is_finite_number, v))):
                     raise ValueError(f"{path}: '{step_id}_samples' must be a list of numbers")
             continue
         if step_id in answers:
@@ -191,7 +187,10 @@ class Session:
         self.meas_path, self.notes_path = self.dir / MEAS_FILE, self.dir / NOTES_FILE
         self.meas, self.answers = {}, {}
         if _record_exists(self.meas_path):
-            self.meas = apply_m.load_and_validate(self.meas_path)  # ValueError on bad content
+            try:
+                self.meas = apply_m.load_and_validate(self.meas_path)
+            except ValueError as exc:
+                raise ValueError(f"{self.meas_path.name}: {exc}") from exc
         if _record_exists(self.notes_path):
             notes = apply_m.load_json(self.notes_path)
             if not isinstance(notes, dict) or not isinstance(notes.get("answers"), dict):
@@ -231,13 +230,13 @@ class Session:
                 out.append(f"PCA9685 check failed: {k}")
         return out
 
-    def report(self, out):
+    def report(self, out, *, show_next=True):
         miss, flags = self.missing(), self.flags()
         out(f"Recorded {len(self.meas)}/{len(apply_m.RANGES)} apply_measurements fields in {self.meas_path}")
         out("Missing: " + (", ".join(miss) if miss else "none"))
         for f in flags:
             out("FLAG: " + f)
-        if not miss:
+        if show_next and not miss:
             out(f"Next ([pm]): cad/.venv/bin/python cad/apply_measurements.py {self.meas_path}")
         return not miss
 

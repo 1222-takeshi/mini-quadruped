@@ -28,6 +28,10 @@ Verify parts and take measurements before printing CAD v1 or wiring power.
 
 **Optional recorder:** `python3 tools/session1_recorder.py` walks through the checks and measurements above, writes `session1_record/measurements.json` (compatible with `cad/apply_measurements.py`) and a separate `session_notes.json`, and can be re-run to resume after an interruption. `--check` reports missing items without prompting. It only reads stdin and writes those files.
 
+**Optional review:** Run `python3 tools/session1_review_summary.py` (override the record directory with `--dir`).
+It reports the recorder's missing items and flags, lists recorded numeric dimensions, and shows measured minus current CAD default for the servo body dimensions mapped by `cad/apply_measurements.py`.
+It leaves the records and CAD files untouched. Exit codes are 0 for a complete record, 2 for an incomplete record, and 1 for unreadable or invalid input. Flags are reported regardless of completeness.
+
 **Stop conditions (Section 0):**
 - Smell, heat, or a damaged/swollen battery pack — stop, disconnect power immediately, and record on the issue.
 - Fewer than 8 healthy servos, missing horns/screws, or servo buzz that does not stop during unloaded tester sweeps — stop, set aside faulty units, and log on the issue before assembly.

@@ -63,6 +63,9 @@ jobs:
       - name: Test Session 1 arrival recorder
         run: python3 tools/test_session1_recorder.py
 
+      - name: Test Session 1 review summary
+        run: python3 tools/test_session1_review_summary.py
+
       - name: Test measurement apply script
         run: python3 cad/test_apply_measurements.py
 
