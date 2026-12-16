@@ -82,7 +82,9 @@ const Frame& at(const Source& s, int ms) {
 double max_diff(const Frame& a, const Frame& b, int* joint = nullptr) {
     double best = -1.0;
     for (int j = 0; j < kServoCount; ++j) {
-        const double d = std::abs(clamped(a)[j] - clamped(b)[j]);
+        const double a_joint = std::clamp(a[j], 0.0, 180.0);
+        const double b_joint = std::clamp(b[j], 0.0, 180.0);
+        const double d = std::abs(a_joint - b_joint);
         if (d > best) {
             best = d;
             if (joint) *joint = j;
