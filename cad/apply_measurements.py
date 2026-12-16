@@ -47,12 +47,24 @@ ASSIGN_RE = re.compile(
 )
 
 
-def load_and_validate(path: Path) -> dict:
+def load_json(path: Path):
+    """Read JSON, rejecting duplicate keys before returning decoded objects."""
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"failed to load {path}: duplicate JSON key {key!r}")
+            result[key] = value
+        return result
+
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"failed to load {path}: {exc}") from exc
 
+
+def load_and_validate(path: Path) -> dict:
+    raw = load_json(path)
     if not isinstance(raw, dict):
         raise ValueError(f"expected a JSON object in {path}, got {type(raw).__name__}")
 

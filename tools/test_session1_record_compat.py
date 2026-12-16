@@ -158,6 +158,26 @@ class RecordCompatTest(unittest.TestCase):
                     rec.apply_m.load_and_validate(self.meas)
                 self.assertEqual(self.cli("--check")[0], 1)
 
+    def test_duplicate_keys_stop_check_and_resume_without_writes(self):
+        cases = (
+            (self.meas, '{"servo_body_l": 22, "servo_body_l": 23}', "servo_body_l"),
+            (self.notes, '{"answers": {}, "answers": {}}', "answers"),
+            (self.notes, '{"answers": {"servo_count": 8, "servo_count": 10}}', "servo_count"),
+            (self.notes, '{"answers": {"extra": [{"tag": 1, "tag": 2}]}}', "tag"),
+        )
+        for path, text, key in cases:
+            self.meas.write_text('{"servo_body_l": 22}', encoding="utf-8")
+            self.notes.write_text('{"answers": {}}', encoding="utf-8")
+            path.write_text(text, encoding="utf-8")
+            before = self.snapshot()
+            for args in ([], ["--check"]):
+                with self.subTest(path=path.name, key=key, args=args):
+                    code, err, prompts = self.cli(*args, answers=["10"])
+                    self.assertEqual((code, prompts), (1, []))
+                    self.assertIn(str(path), err)
+                    self.assertIn(f"duplicate JSON key {key!r}", err)
+                    self.assertEqual(self.snapshot(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

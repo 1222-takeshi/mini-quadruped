@@ -94,6 +94,23 @@ class HostileJsonTest(unittest.TestCase):
         if expected_text:
             self.assertIn(expected_text, stderr)
 
+    def test_duplicate_keys_at_root_and_in_nested_objects_are_reported(self):
+        cases = (
+            ('{"stride": null, ' + TEXT.lstrip()[1:], "stride"),
+            (TEXT.replace('"stride": {', '"stride": {"value": null,', 1), "value"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inputs.json"
+            for text, key in cases:
+                with self.subTest(key=key):
+                    contents = text.encode("utf-8")
+                    path.write_bytes(contents)
+                    code, out, err = run_cli(path=path)
+                    self.assertEqual((code, out), (1, ""))
+                    self.assertEqual(err, f"<path>: duplicate JSON key {key!r}\n")
+                    self.assertEqual(path.read_bytes(), contents)
+                    self.assertEqual(list(Path(tmp).iterdir()), [path])
+
     def test_non_finite_literals_are_rejected(self):
         for literal in ("NaN", "Infinity", "-Infinity", "1e999"):
             with self.subTest(literal=literal):
