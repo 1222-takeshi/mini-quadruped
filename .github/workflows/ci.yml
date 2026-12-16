@@ -75,6 +75,9 @@ jobs:
       - name: Test stability margin and gait sweep tools
         run: python3 software/tools/test_stability_sweep.py
 
+      - name: Test firmware serial documentation consistency
+        run: python3 tools/test_firmware_doc_consistency.py
+
       - name: Test Nano serial mock
         run: python3 tools/test_nano_serial_mock.py
 
