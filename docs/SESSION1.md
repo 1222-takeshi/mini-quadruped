@@ -72,7 +72,9 @@ Ordered checklist for [BRINGUP.md Stage A](BRINGUP.md#stage-a---nano-firmware-br
 **Optional mock serial check:** Run `python3 tools/session1_serial_check.py` to check the startup banner and serial replies in order with the Nano mock (IMU omitted).
 Each run saves a new `section1_mock_*.jsonl` transcript under `session1_record/` (override with `--dir`).
 The script stops at the first reply mismatch or timeout. After an interruption, rerun from startup to create a fresh transcript.
-Flash, I2C, PWM, servo motion and power checks still require the bench procedure above.
+The mock timeout is a host wait for a serial line. A matching reply confirms serial behavior only.
+Use the bench procedure above for flash, the `0x40` scan, PWM, servo motion and power checks.
+See [I2C failures and serial replies](BRINGUP.md#i2c-failures-and-serial-replies) for what the sketch reports when I2C fails.
 
 **Stop conditions (Section 1):**
 - Smell, heat, or reversed polarity on UBEC/PCA9685 — stop, disconnect battery and USB immediately, inspect wiring, and record on Issue #3.

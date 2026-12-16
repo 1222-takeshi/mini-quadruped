@@ -10,6 +10,9 @@ or \\r, empty lines ignored, the 32-byte line buffer (31 chars kept, a truncated
 line is rejected), unknown commands answered with nothing, and the help line
 printed once at boot. Reads follow pyserial's timeout rule: readline() returns
 b"" when no full line is waiting. `responsive=False` models a silent device.
+This is a host serial timeout. The mock has no I2C bus or PCA9685 state,
+and `imu_present` selects the firmware's startup presence result. Replies
+from either setting provide no evidence of I2C activity, recovery, or PWM.
 
 `s` follows parseServoArgs() in the firmware (strtol for ch, strtod for deg, the
 same inputs as the former "%d %f" scan): a valid line answers `set`. A deg that is
