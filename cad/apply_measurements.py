@@ -59,7 +59,7 @@ def load_json(path: Path):
 
     try:
         return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"failed to load {path}: {exc}") from exc
 
 

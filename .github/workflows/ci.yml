@@ -122,3 +122,11 @@ jobs:
 
       - name: Test CI workflow static consistency
         run: python3 tools/test_ci_workflow_static.py
+
+      - name: Set up Python 3.9
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+
+      - name: Test record tool filesystem errors
+        run: python3.9 tools/test_record_tool_errors.py
