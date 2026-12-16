@@ -75,6 +75,9 @@ jobs:
       - name: Test posture log statistics
         run: python3 software/tools/test_posture_log_stats.py
 
+      - name: Test synthetic posture logs end to end
+        run: python3 tools/test_posture_synthetic_e2e.py
+
       - name: Test gait plot SVG output
         run: python3 software/tools/test_gait_plot.py
 
