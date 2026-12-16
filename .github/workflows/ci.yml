@@ -51,6 +51,9 @@ jobs:
       - name: Test measurement apply script
         run: python3 cad/test_apply_measurements.py
 
+      - name: Test Session 1 record to CAD check synthetic E2E
+        run: python3 tools/test_session1_e2e.py
+
       - name: Test posture log statistics
         run: python3 software/tools/test_posture_log_stats.py
 
