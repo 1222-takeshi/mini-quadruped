@@ -123,6 +123,9 @@ jobs:
       - name: Test per-servo calibration recorder
         run: python3 tools/test_servo_calibration_recorder.py
 
+      - name: Test read-only calibration preview
+        run: python3 tools/test_servo_calibration_preview.py
+
       - name: Test torque thermal log summary
         run: python3 tools/test_torque_thermal_log.py
 
