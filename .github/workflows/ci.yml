@@ -42,8 +42,14 @@ jobs:
       - name: Check large quadruped torque profile
         run: python3 tools/large_torque_profile.py --check
 
+      - name: Test large quadruped torque profile calculations
+        run: python3 tools/test_large_torque_profile.py
+
       - name: Check large quadruped knee drive
         run: python3 tools/large_knee_drive.py --check
+
+      - name: Test large quadruped knee drive calculations
+        run: python3 tools/test_large_knee_drive.py
 
       - name: Test Session 1 arrival recorder
         run: python3 tools/test_session1_recorder.py
