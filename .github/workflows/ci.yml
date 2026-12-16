@@ -141,6 +141,9 @@ jobs:
       - name: Test gait command transitions
         run: python3 software/tools/test_gait_transition_jumps.py
 
+      - name: Test gait blend evaluation
+        run: python3 software/tools/test_gait_blend_eval.py
+
       - name: Test local Markdown links and repository paths
         run: python3 tools/test_doc_links.py
 
