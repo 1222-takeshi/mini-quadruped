@@ -1,8 +1,8 @@
 /*
 * ミニ四脚歩行ロボット ファームウェア (Arduino Nano 互換機 + PCA9685)
 *
-* Nano compile on 2026-12-17 with per-leg knee offsets for arduino:avr:nano used
-* 14,760 of 30,720 bytes of Flash (48%) and 737 of 2,048 bytes of static SRAM (35%).
+* Nano compile on 2026-12-17 with gait smoothing for arduino:avr:nano used
+* 15,800 of 30,720 bytes of Flash (51%) and 833 of 2,048 bytes of static SRAM (40%).
 * Built with Arduino CLI 1.6.0, arduino:avr 1.8.8, Adafruit BusIO 1.17.4,
 * and Adafruit PWM Servo Driver Library 3.0.3.
 *
@@ -40,6 +40,7 @@ const float DIRECTION = 1.0; // +1: 前進, -1: 後退
 const float TURN = 0.0; // -1..+1: 左右のストライド倍率 (gait.hpp の turn と同じ)。左脚 x(1-TURN), 右脚 x(1+TURN)
 const unsigned long CYCLE_MS = 1600; // 1周期の時間 [ms] (ゆっくり)
 const unsigned long UPDATE_MS = 20; // サーボ更新間隔 [ms]
+const unsigned long BLEND_MS = 500; // Smoothstep duration from the first gait tick
 
 // PWM (PCA9685, 50Hz)
 const int PWM_FREQ = 50;
@@ -67,18 +68,60 @@ const unsigned long LOG_MS = 200; // 姿勢ログの出力間隔 [ms]
 
 // ===================== 実装 =====================
 // 実行時の歩容パラメータ (u コマンドで変更。起動時は上の既定値)
-float gaitStride = STRIDE;
-float gaitDuty = DUTY;
-float gaitTurn = TURN;
+struct GaitParams { float stride, duty, turn; };
+GaitParams gait = {STRIDE, DUTY, TURN};
+GaitParams blendFrom, pending;
+float servoCmd[8], blendFromPose[8];
+uint32_t blendStartMs;
+bool gaitRunning = false;
+bool blending = false, fromIsGait, blendClockStarted, pendingValid;
+
+void startBlend(bool sourceIsGait) {
+    fromIsGait = sourceIsGait;
+    blending = true;
+    blendClockStarted = false;
+}
+
+void changeGait(const GaitParams &params) {
+    if (gaitRunning) {
+        blendFrom = gait;
+        startBlend(true);
+    }
+    gait = params;
+}
+
+void stopGait() {
+    gaitRunning = blending = false;
+    if (pendingValid) gait = pending;
+    pendingValid = false;
+}
+
+float blendWeight(uint32_t now) {
+    if (!blending) return 1.0f;
+    if (!blendClockStarted) {
+        blendStartMs = now;
+        blendClockStarted = true;
+    }
+    const uint32_t elapsed = now - blendStartMs;
+    if (elapsed >= BLEND_MS) return 1.0f;
+    const float s = elapsed / (float)BLEND_MS;
+    return s * s * (3.0f - 2.0f * s);
+}
 
 Adafruit_PWMServoDriver pwm = Adafruit_PWMServoDriver(0x40);
 bool pcaBootPresent = false;
 uint16_t pcaWriteFailures = 0;
 int8_t pcaLastFailedChannel = -1;
 
+float clampServoAngle(float deg) {
+    if (deg < 0.0f) return 0.0f;
+    if (deg > 180.0f) return 180.0f;
+    return deg;
+}
+
 void setServoAngle(int ch, float deg) {
-if (deg < 0.0) deg = 0.0;
-if (deg > 180.0) deg = 180.0;
+deg = clampServoAngle(deg);
+servoCmd[ch] = deg;
 float us = PULSE_MIN_US + (PULSE_MAX_US - PULSE_MIN_US) * deg / 180.0;
 int counts = (int)(us * 4096.0 * PWM_FREQ / 1000000.0);
 if (pwm.setPWM(ch, 0, counts) != 0) {
@@ -90,15 +133,15 @@ pcaLastFailedChannel = ch;
 // 足先軌跡: gait.cpp の foot_position と同じ (支持期=直線, 遊脚期=楕円の上半分)
 // phase は [0,1)、戻り値は股関節基準の (x, z) [mm]、z は下方 +
 // stride は脚ごとの実効ストライド (旋回時は左右で異なる)
-void footPosition(float phase, float stride, float &x, float &z) {
+void footPosition(float phase, float stride, float duty, float &x, float &z) {
 float u = phase - floor(phase);
 float half = stride / 2.0;
 float lift;
-if (u < gaitDuty) {
-x = half - stride * (u / gaitDuty);
+if (u < duty) {
+x = half - stride * (u / duty);
 lift = 0.0;
 } else {
-float v = (u - gaitDuty) / (1.0 - gaitDuty);
+float v = (u - duty) / (1.0 - duty);
 x = -half * cos(PI * v);
 lift = STEP_HEIGHT * sin(PI * v);
 }
@@ -121,16 +164,38 @@ a1deg = a1 * 180.0 / PI;
 a2deg = a2 * 180.0 / PI;
 }
 
-void updateLeg(int leg, float basePhase) {
-float x, z, a1, a2;
-bool right = (leg == 1 || leg == 3); // FR, RR
-float stride = gaitStride * (right ? (1.0 + gaitTurn) : (1.0 - gaitTurn));
-footPosition(basePhase + PHASE_OFFSET[leg], stride, x, z);
-inverseKinematics(x, z, a1, a2);
-float hip = SERVO_CENTER + HIP_DIR[leg] * a1 + HIP_OFFSET[leg];
-float knee = SERVO_CENTER + KNEE_DIR[leg] * a2 + KNEE_OFFSET[leg];
-setServoAngle(CH_HIP[leg], hip);
-setServoAngle(CH_KNEE[leg], knee);
+void legAngles(int leg, float basePhase, const GaitParams &params, float &hip, float &knee) {
+    float x, z, a1, a2;
+    bool right = (leg == 1 || leg == 3); // FR, RR
+    float stride = params.stride * (right ? (1.0 + params.turn) : (1.0 - params.turn));
+    footPosition(basePhase + PHASE_OFFSET[leg], stride, params.duty, x, z);
+    inverseKinematics(x, z, a1, a2);
+    hip = SERVO_CENTER + HIP_DIR[leg] * a1 + HIP_OFFSET[leg];
+    knee = SERVO_CENTER + KNEE_DIR[leg] * a2 + KNEE_OFFSET[leg];
+}
+
+float mixServoAngle(float from, float to, float weight) {
+    from = clampServoAngle(from);
+    to = clampServoAngle(to);
+    return from + (to - from) * weight;
+}
+
+void updateLeg(int leg, float basePhase, float weight) {
+    float hip, knee;
+    legAngles(leg, basePhase, gait, hip, knee);
+    if (weight < 1.0f) {
+        float fromHip, fromKnee;
+        if (fromIsGait) {
+            legAngles(leg, basePhase, blendFrom, fromHip, fromKnee);
+        } else {
+            fromHip = blendFromPose[CH_HIP[leg]];
+            fromKnee = blendFromPose[CH_KNEE[leg]];
+        }
+        hip = mixServoAngle(fromHip, hip, weight);
+        knee = mixServoAngle(fromKnee, knee, weight);
+    }
+    setServoAngle(CH_HIP[leg], hip);
+    setServoAngle(CH_KNEE[leg], knee);
 }
 
 // ===================== 姿勢推定 (MPU-6050) =====================
@@ -213,8 +278,6 @@ Serial.println(rollDeg);
 }
 
 // ===================== シリアル校正モード =====================
-bool gaitRunning = false; // 起動時は歩行しない (安全のため)
-
 void setNeutralPose() {
 for (int leg = 0; leg < 4; leg++) {
 float a1, a2;
@@ -283,9 +346,13 @@ parseInRange(args, 0.4f, 0.75f, duty) &&
 parseInRange(args, -0.6f, 0.6f, turn);
 while (ok && *args == ' ') args++;
 if (!ok || *args != '\0') { printGaitUsage(); return; }
-gaitStride = stride;
-gaitDuty = duty;
-gaitTurn = turn;
+const GaitParams params = {stride, duty, turn};
+if (blending) {
+    pending = params;
+    pendingValid = true;
+} else {
+    changeGait(params);
+}
 Serial.println("ok");
 }
 
@@ -294,13 +361,22 @@ int cmdLen = 0;
 bool cmdTruncated = false; // 行がバッファに収まらなかった
 
 void runCommand(char *line) {
-if (line[0] == 'n') { gaitRunning = false; setNeutralPose(); Serial.println("neutral"); }
-else if (line[0] == 'c') { gaitRunning = false; setAllCenter(); Serial.println("center"); }
-else if (line[0] == 'g') { gaitRunning = !gaitRunning; Serial.println(gaitRunning ? "gait on" : "gait off"); }
+if (line[0] == 'n') { stopGait(); setNeutralPose(); Serial.println("neutral"); }
+else if (line[0] == 'c') { stopGait(); setAllCenter(); Serial.println("center"); }
+else if (line[0] == 'g') {
+    if (gaitRunning) {
+        stopGait();
+    } else {
+        for (int ch = 0; ch < 8; ch++) blendFromPose[ch] = servoCmd[ch];
+        gaitRunning = true;
+        startBlend(false);
+    }
+    Serial.println(gaitRunning ? "gait on" : "gait off");
+}
 else if (line[0] == 's') {
 int ch; float deg;
 if (parseServoArgs(line + 1, ch, deg)) {
-gaitRunning = false;
+stopGait();
 setServoAngle(ch, deg);
 Serial.println("set");
 } else { Serial.println("usage: s <ch 0-7> <deg>"); }
@@ -353,13 +429,22 @@ pollSerial();
 updatePosture(); // 歩行中でなくても推定を続ける
 logPosture();
 if (!gaitRunning) return;
-static unsigned long last = 0;
-unsigned long now = millis();
+static uint32_t last = 0;
+const uint32_t now = millis();
 if (now - last < UPDATE_MS) return;
 last = now;
 
-float basePhase = (now % CYCLE_MS) / (float)CYCLE_MS;
+const float basePhase = (now % CYCLE_MS) / (float)CYCLE_MS;
+const float weight = blendWeight(now);
 for (int leg = 0; leg < 4; leg++) {
-updateLeg(leg, basePhase);
+    updateLeg(leg, basePhase, weight);
+}
+if (blending && weight == 1.0f) {
+    blending = false;
+    // Write the completed target frame before promoting the latest update.
+    if (pendingValid) {
+        pendingValid = false;
+        changeGait(pending);
+    }
 }
 }

@@ -102,14 +102,15 @@ Checklist - acceptance is "PWM output on all 8 channels":
 
 ### Nano compile size
 
-Nano compile on 2026-12-17 with per-leg knee offsets for arduino:avr:nano used
-14,760 of 30,720 bytes of Flash (48%) and 737 of 2,048 bytes of static SRAM (35%).
+Nano compile on 2026-12-17 with gait smoothing for arduino:avr:nano used
+15,800 of 30,720 bytes of Flash (51%) and 833 of 2,048 bytes of static SRAM (40%).
 Built with Arduino CLI 1.6.0, arduino:avr 1.8.8, Adafruit BusIO 1.17.4,
 and Adafruit PWM Servo Driver Library 3.0.3.
 
 The AVR core supplies AVR GCC `7.3.0-atmel3.6.1-arduino7`, Wire 1.0, and
-SPI 1.0. Static allocation leaves 1,311 bytes of SRAM for stack and heap.
-The knee array adds 56 bytes of Flash and 16 bytes of static SRAM compared with the scalar build.
+SPI 1.0. Static allocation leaves 1,215 bytes of SRAM for stack and heap.
+Gait smoothing adds 1,040 bytes of Flash and 96 bytes of static SRAM
+compared with the preceding build.
 The build ran on a host with no board attached.
 
 ### I2C failures and serial replies
@@ -216,6 +217,14 @@ Acceptance (Issue #4): with legs attached, the commanded neutral
 pose matches the reference pose on all four legs.
 
 ## Stage C - Bench gait test and first steps (Issue #5)
+
+`gait on` and `ok` acknowledge commands immediately. Each smoothstep blend
+takes 500 ms from its first gait tick. A start blends from the last commanded
+pose. A running `u` blends the old and new gaits at the same phase. During a
+blend, the latest valid `u` queues for the next transition. Stopping with `g` holds
+the last commanded frame. An accepted `n`, `c`, or `s` stops gait and writes
+the requested pose or channel immediately. Each stop saves queued parameters
+for the next start.
 
 Keep the firmware's slow default cycle (1600 ms) for all first runs.
 
