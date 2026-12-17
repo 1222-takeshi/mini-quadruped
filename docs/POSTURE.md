@@ -58,7 +58,7 @@ walk acceptably without it (Issues #5, #6).
 
 ## Resource budget
 
-Firmware currently uses 38% flash / 31% RAM (after the serial
-calibration mode). The MPU-6050 driver and filter must fit in
-roughly +15% flash; if not, logging moves to a build-time option
-rather than growing the default firmware.
+See [BRINGUP.md](BRINGUP.md#nano-compile-size) for the measured Flash and
+static SRAM use of the Nano sketch with MPU-6050 support. The MPU-6050
+driver and filter must fit in roughly +15% flash; if not, logging moves
+to a build-time option rather than growing the default firmware.

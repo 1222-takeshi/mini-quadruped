@@ -144,10 +144,10 @@ current output, or reject) are listed in section 10.
 
 Added RAM by `sizeof` arithmetic, not by compiling: `servoCmd` 32 B,
 `blendFromPose` 32 B, two `GaitParams` 24 B, `blendStartMs` 4 B, flags about 3 B,
-about 95 B in total. The sketch header records 304 B of RAM and 8186 B of flash
-on an `arduino:avr:nano` build from before MPU-6050 support was added, so a
-current number is needed and not assumed. The Nano has 2048 B of SRAM. Record the real figures from `arduino-cli compile` in the sketch header, as
-done today.
+about 95 B in total. See the measured baseline in
+[BRINGUP.md](BRINGUP.md#nano-compile-size) for the sketch before the proposed
+blend. Record the figures from `arduino-cli compile` in the sketch header
+when implementing the blend.
 
 CPU: a blended tick computes the source and the target for each of four legs
 (two `footPosition` + IK evaluations per leg instead of one), only while

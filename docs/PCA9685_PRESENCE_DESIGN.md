@@ -18,9 +18,9 @@ ways to surface that, without choosing a hardware-validated threshold.
 
 ## 2. What the pinned sources provide
 
-Sources: Adafruit PWM Servo Driver Library 3.0.3 (the version in the sketch
-header), Adafruit BusIO 1.17.4 (the copy present in a local build cache. The
-repo does not pin BusIO, see Open items), and `arduino:avr` 1.8.8 Wire.
+Sources are Adafruit PWM Servo Driver Library 3.0.3, Adafruit BusIO 1.17.4,
+and `arduino:avr` 1.8.8 Wire. These versions match the
+[Nano compile record](BRINGUP.md#nano-compile-size).
 
 | Call | Status it can report | Source |
 |---|---|---|
@@ -230,8 +230,6 @@ intact, and fits the existing mock/consistency-test pattern.
 
 ## 9. Open items
 
-- Pin or record the BusIO version (the audit saw 1.17.4 locally. The
-  repo docs only name PWM Servo Driver 3.0.3).
 - Decide boot behavior after a failed probe (section 5).
 - Decide status command name and reply wording in the implementation PR.
 - Update BRINGUP "I2C failures and serial replies" and the consistency

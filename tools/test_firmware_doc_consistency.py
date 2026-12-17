@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check documented Nano serial commands against the sketch without hardware."""
+"""Check Nano documentation against the sketch without hardware."""
 import re
 import unittest
 from pathlib import Path
@@ -135,6 +135,16 @@ class FirmwareDocConsistencyTest(unittest.TestCase):
         for name, doc in self.docs.items():
             with self.subTest(doc=name):
                 self.assertEqual(set(re.findall(r"\b(\d+)\s+bps\b", doc)), {rate[1]})
+
+    def test_nano_compile_record_matches_sketch_header(self):
+        header = SKETCH.read_text(encoding="utf-8").split("*/", 1)[0]
+        sketch_record = re.search(r"^\* Nano compile on .+(?:\n\* .+)*", header, re.M)
+        self.assertIsNotNone(sketch_record, "Missing compile record in the sketch header")
+        record = " ".join(line.removeprefix("* ") for line in sketch_record[0].splitlines())
+        bringup = self.docs["BRINGUP.md"]
+        _, heading, section = bringup.partition("\n### Nano compile size\n\n")
+        self.assertTrue(heading, "Missing Nano compile size section in BRINGUP.md")
+        self.assertEqual(record, " ".join(section.split("\n\n", 1)[0].split()))
 
     def assert_source_order(self, body, *fragments):
         remaining = re.sub(rf"{STRING}|\s+", lambda match: match[0].strip(), body)
