@@ -166,7 +166,8 @@ A host test cannot measure this. The host-only `make -C software gait-tick-timin
 probe counts math calls and host wall time for steady, held-pose blend, and
 gait-to-gait blend ticks; its timing is not Nano/AVR timing and it sets no pass
 criteria. A one-off `micros()` bracket around the update on a real Nano is the
-measurement, and it is not done or claimed here.
+measurement, and it is not done or claimed here. The procedure is designed in
+[NANO_TICK_MEASUREMENT.md](NANO_TICK_MEASUREMENT.md).
 
 ## 8. Protocol preservation
 
