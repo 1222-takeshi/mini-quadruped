@@ -11,9 +11,10 @@ using Angles = std::array<double, 8>;
 using Frame = std::array<int, 8>;
 using quadruped::GaitConfig;
 
-Angles gaitAt(uint32_t ms, const GaitConfig& params) {
+// phaseShiftMs: extra phase from millis() wraps (each wrap adds 2^32 % 1600 = 896 ms).
+Angles gaitAt(uint32_t ms, const GaitConfig& params, uint32_t phaseShiftMs = 0) {
     Angles angles;
-    const double phase = (ms % 1600) / 1600.0;
+    const double phase = ((uint64_t{ms} + phaseShiftMs) % 1600) / 1600.0;
     for (int i = 0; i < 4; ++i) {
         const auto leg = static_cast<quadruped::Leg>(i);
         const auto [hip, knee] = leg_joint_angles(phase + params.phase_offset[i], leg, params);
@@ -124,9 +125,22 @@ int main() {
     Angles manualAngles;
     manualAngles.fill(90);
     manualAngles[3] = 180;
-    expectFrame(manualAngles, gaitAt(150, latest), 0.5);
+    expectFrame(manualAngles, gaitAt(150, latest, 896), 0.5);
     tick(400);
-    expectFrame({}, gaitAt(400, latest), 1);
+    expectFrame({}, gaitAt(400, latest, 896), 1);
+
+    // Phase must be continuous across the wrap: 20 ms steps stay 20 ms apart.
+    {
+        clockMs = UINT32_MAX - 40;
+        tick(clockMs);
+        pwmWrites.clear();
+        uint32_t t = UINT32_MAX - 20;
+        for (int i = 0; i < 4; ++i, t += 20) {  // t wraps to 0 on the way
+            tick(t);
+            const uint32_t wrapped = t < 400 ? 1792 : 896;  // second wrap in this trace
+            expectFrame({}, gaitAt(t, latest, wrapped), 1);
+        }
+    }
 
     command("u 60 0.4 -0.6", "ok");
     command("n", "neutral");
