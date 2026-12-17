@@ -142,3 +142,23 @@ phases are not covered.
 This is a kinematic comparison only. It changes no firmware, sets no
 acceptance limit, and says nothing about safety, servo tracking, or whether to
 adopt a blend.
+
+## Gait tick host probe
+
+Run `make -C software gait-tick-timing` for host-only operation counts and
+elapsed time for one gait tick. The tool compiles the actual Nano sketch
+against `tests/nano_stubs` and counts calls to `sqrt`, `floor`, `sin`, `cos`,
+`acos`, and `atan2`, plus PWM writes, for three modes: `steady`, `pose-blend`
+(`g` start from a held pose), and `gait-blend` (`u` change while walking). It
+also reports the mean host `loop()` wall time per tick over repeated cycles.
+
+With the default 500 ms blend, a steady tick and a `pose-blend` tick each make
+32 counted math calls, while a `gait-blend` tick makes 64 because it evaluates
+both the source and target gait. Each mode writes 8 PWM commands per tick.
+These counts follow the sketch code and its float leg/IK path; they are not
+measurements of AVR instruction counts.
+
+The reported wall time depends on the host compiler, CPU, floating-point
+hardware, and measurement noise. It is not Nano/AVR timing, models no I2C,
+IMU, servo, or loop-jitter cost, and defines no acceptance limit or pass
+criteria. A `micros()` bracket on a real Nano is still required.
