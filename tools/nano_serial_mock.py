@@ -5,7 +5,9 @@ Mirrors the command handling in software/firmware/quadruped_nano/quadruped_nano.
 so scripts that drive a session (send a command, read the reply) can be tested
 off-device. The mock models serial replies and command state. Set
 `track_gait_blend=True` and pass scheduled 32-bit times to `gait_tick(now_ms)`
-to exercise blend timing and queued parameters. Pass `commanded_angles` to
+to exercise blend timing, queued parameters, and gait phase. The phase clock
+follows gaitClockMs(): it advances on every timed tick, also while stopped, and
+adds 2^32 % 1600 = 896 ms per uint32 wrap. Pass `commanded_angles` to
 supply a gait frame. The pose snapshot uses known command angles and `None`
 for neutral or gait angles the test has left unspecified.
 
@@ -39,6 +41,8 @@ CMD_BUF = 32  # char cmdBuf[32] in the firmware: 31 chars + '\0'
 SERVO_COUNT = 8
 PCA_WRITE_FAILURE_MAX = 65535
 GAIT_BLEND_MS = 500  # BLEND_MS in the Nano sketch
+GAIT_CYCLE_MS = 1600  # CYCLE_MS in the Nano sketch
+MILLIS_WRAP_PHASE_MS = (1 << 32) % GAIT_CYCLE_MS  # 896: phase added per millis() wrap
 GAIT_DEFAULTS = (36.0, 0.5, 0.0)  # STRIDE, DUTY, TURN
 GAIT_RANGES = ((10.0, 60.0), (0.4, 0.75), (-0.6, 0.6))
 
@@ -60,6 +64,11 @@ def _finite_as_float(value):
         return math.isfinite(struct.unpack("<f", struct.pack("<f", value))[0])
     except OverflowError:  # finite double that becomes inf as a float
         return False
+
+
+def _smoothstep(s):
+    s = max(0.0, min(1.0, s))
+    return s * s * (3.0 - 2.0 * s)
 
 
 class PcaFaultPrototype:
@@ -110,6 +119,11 @@ class MockNano:
         self.blend_from_pose = None
         self._track_gait_blend = track_gait_blend
         self._blend_start_ms = None
+        self._clock_prev_ms = 0  # static prev in gaitClockMs()
+        self._wrap_offset_ms = 0  # static wrapOffset, in [0, GAIT_CYCLE_MS)
+        self.gait_cycle_ms = 0  # last phase clock value, ms into the cycle
+        self.gait_phase = 0.0  # gait_cycle_ms / GAIT_CYCLE_MS
+        self.blend_weight = 1.0
         self.servo = {}  # ch -> last commanded deg (unclamped, as sent)
         self._buf, self._truncated, self._out = "", False, b""
         self.is_open = True
@@ -152,6 +166,8 @@ class MockNano:
 
     def gait_tick(self, now_ms=None, *, commanded_angles=None):
         """Record one gait tick, optionally supplying eight clamped command angles."""
+        if self._track_gait_blend and now_ms is not None:
+            self._update_gait_clock(now_ms)  # loop() does this before the gaitRunning check
         if not self.gait_running:
             return
         if self._track_gait_blend:
@@ -164,11 +180,22 @@ class MockNano:
             return
         if self._blend_start_ms is None:
             self._blend_start_ms = now_ms
-        elif ((now_ms - self._blend_start_ms) & 0xFFFFFFFF) >= GAIT_BLEND_MS:
+        elapsed = (now_ms - self._blend_start_ms) & 0xFFFFFFFF
+        self.blend_weight = _smoothstep(elapsed / GAIT_BLEND_MS)
+        if elapsed >= GAIT_BLEND_MS:
             self.blending = self.pending_gait is not None
             self.blend_from_pose = None
             self._blend_start_ms = None
+            self.blend_weight = 1.0
             self._apply_pending_gait()
+
+    def _update_gait_clock(self, now_ms):  # gaitClockMs()
+        now = now_ms & 0xFFFFFFFF
+        if now < self._clock_prev_ms:
+            self._wrap_offset_ms = (self._wrap_offset_ms + MILLIS_WRAP_PHASE_MS) % GAIT_CYCLE_MS
+        self._clock_prev_ms = now
+        self.gait_cycle_ms = (now % GAIT_CYCLE_MS + self._wrap_offset_ms) % GAIT_CYCLE_MS
+        self.gait_phase = self.gait_cycle_ms / GAIT_CYCLE_MS
 
     # ----- firmware behaviour -----
     def _apply_pending_gait(self):
@@ -180,6 +207,7 @@ class MockNano:
         self.gait_running = self.blending = False
         self.blend_from_pose = None
         self._blend_start_ms = None
+        self.blend_weight = 1.0
         self._apply_pending_gait()
 
     def _record_pca_writes(self, channels=range(SERVO_COUNT)):

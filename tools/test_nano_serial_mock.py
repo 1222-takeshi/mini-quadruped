@@ -117,6 +117,76 @@ class NanoMockTest(unittest.TestCase):
         self.assertEqual(self.send("n"), "neutral")
         self.assertEqual(tuple(self.nano.servo_cmd), (None,) * 8)
 
+    def _timed_mock(self):
+        return mock.MockNano(boot_banner=False, timeout=0, track_gait_blend=True)
+
+    def test_gait_phase_continuous_across_millis_wrap(self):
+        self.nano = self._timed_mock()
+        self.assertEqual(self.send("g"), "gait on")
+        before = 0xFFFFFFF0
+        self.nano.gait_tick(before)
+        self.assertEqual(self.nano.gait_cycle_ms, before % 1600)
+        # The firmware adds 2^32 % 1600 on wrap, so a 20 ms step moves 20 ms of phase.
+        self.nano.gait_tick(4)  # 20 ms after 0xFFFFFFF0
+        self.assertEqual(mock.MILLIS_WRAP_PHASE_MS, 896)
+        self.assertEqual(self.nano.gait_cycle_ms, (before % 1600 + 20) % 1600)
+        self.assertAlmostEqual(self.nano.gait_phase, self.nano.gait_cycle_ms / 1600)
+        # Second wrap accumulates the offset modulo the cycle.
+        self.nano.gait_tick(0x7FFFFFFF)
+        self.nano.gait_tick(3)
+        self.assertEqual(self.nano.gait_cycle_ms, (3 + 2 * 896) % 1600)
+
+    def test_gait_phase_wrap_detected_while_stopped_and_without_blend(self):
+        self.nano = self._timed_mock()
+        self.nano.gait_tick(0xFFFFFF00)  # stopped: no gait, but the clock still runs
+        self.assertFalse(self.nano.gait_running)
+        self.nano.gait_tick(100)
+        self.assertEqual(self.send("g"), "gait on")
+        self.nano.gait_tick(120)
+        self.assertEqual(self.nano.gait_cycle_ms, (120 + 896) % 1600)
+        self.assertEqual(self.send("g"), "gait off")
+        self.nano.gait_tick(0xFFFFFFFF)
+        self.nano.gait_tick(5)  # second wrap while stopped
+        self.assertEqual(self.send("g"), "gait on")
+        self.nano.gait_tick(25)
+        self.assertEqual(self.nano.gait_cycle_ms, (25 + 2 * 896) % 1600)
+
+    def test_gait_phase_default_mock_unchanged(self):
+        nano = mock.MockNano(boot_banner=False, timeout=0)
+        nano.write(b"g\n")
+        nano.gait_tick(0xFFFFFFF0)
+        nano.gait_tick(4)
+        self.assertEqual((nano.gait_cycle_ms, nano.gait_phase), (0, 0.0))
+        self.assertEqual(nano.readline(), b"gait on\r\n")
+
+    def test_blend_and_queued_update_continue_across_wrap_with_phase(self):
+        self.nano = self._timed_mock()
+        self.assertEqual(self.send("g"), "gait on")
+        self.nano.gait_tick(0xFFFFFFF0)
+        self.assertEqual(self.nano.blend_weight, 0.0)
+        self.assertEqual(self.send("u 20 0.6 0.1"), "ok")
+        self.nano.gait_tick(100)  # 116 ms after start, across the wrap
+        self.assertEqual(self.nano.gait_cycle_ms, (100 + 896) % 1600)
+        self.assertAlmostEqual(self.nano.blend_weight, mock._smoothstep(116 / 500))
+        self.assertEqual(self.nano.gait, list(mock.GAIT_DEFAULTS))
+        self.nano.gait_tick(483)  # 499 ms
+        self.assertTrue(self.nano.blending)
+        self.nano.gait_tick(484)  # 500 ms: queued update applies, new blend starts
+        self.assertEqual(self.nano.gait, [20, 0.6, 0.1])
+        self.assertTrue(self.nano.blending)
+        self.assertEqual(self.nano.gait_cycle_ms, (484 + 896) % 1600)
+        self.nano.gait_tick(500)
+        self.assertEqual(self.nano.blend_weight, 0.0)  # restarted blend
+        self.nano.gait_tick(1000)
+        self.assertFalse(self.nano.blending)
+        self.assertEqual(self.nano.blend_weight, 1.0)
+
+    def test_firmware_wrap_constants_match_mock(self):
+        source = FIRMWARE.read_text(encoding="utf-8")
+        self.assertIn(f"const unsigned long CYCLE_MS = {mock.GAIT_CYCLE_MS};", source)
+        self.assertIn("(4294967296ULL) % CYCLE_MS", source)
+        self.assertEqual(mock.MILLIS_WRAP_PHASE_MS, (1 << 32) % mock.GAIT_CYCLE_MS)
+
     def test_posture_log_toggle_with_imu(self):
         nano = mock.MockNano(imu_present=True, boot_banner=False)
         for want in (b"log on\r\n", b"log off\r\n"):

@@ -38,7 +38,9 @@ recorded PWM command values. It checks blend endpoints and intermediate frames,
 queued updates, stop and restart, manual commands, and clock rollover.
 The [serial mock](../tools/nano_serial_mock.py) can model queued updates and
 blend timing when constructed with `track_gait_blend=True` and driven with
-`gait_tick(now_ms)`. Tests can supply a frame with `commanded_angles` to
+`gait_tick(now_ms)`. It also tracks the gait phase clock (`gait_cycle_ms`,
+`gait_phase`) and `blend_weight`, adding the 896 ms `2^32 % 1600` offset per
+`uint32` wrap as the sketch does, including wraps seen while stopped. Tests can supply a frame with `commanded_angles` to
 exercise held-pose snapshots.
 
 ## Parameters
