@@ -40,6 +40,9 @@ const float DUTY = 0.5; // 支持期の割合 (トロット)
 const float DIRECTION = 1.0; // +1: 前進, -1: 後退
 const float TURN = 0.0; // -1..+1: 左右のストライド倍率 (gait.hpp の turn と同じ)。左脚 x(1-TURN), 右脚 x(1+TURN)
 const unsigned long CYCLE_MS = 1600; // 1周期の時間 [ms] (ゆっくり)
+// millis() は 2^32 ms で 0 に戻る。2^32 は CYCLE_MS の倍数ではないため、
+// 折り返しごとに位相をこの量だけ進めて歩容位相を連続に保つ。
+const uint32_t MILLIS_WRAP_PHASE_MS = (uint32_t)((4294967296ULL) % CYCLE_MS);
 const unsigned long UPDATE_MS = 20; // サーボ更新間隔 [ms]
 const unsigned long BLEND_MS = 500; // Smoothstep duration from the first gait tick
 
@@ -425,17 +428,27 @@ initImu();
 printHelp();
 }
 
+// 位相基準時刻 [ms]: now を折り返し分だけ補正して CYCLE_MS で割った余り
+uint32_t gaitClockMs(uint32_t now) {
+static uint32_t prev = 0;
+static uint32_t wrapOffset = 0; // 折り返しの累積位相ずれ [ms], [0, CYCLE_MS)
+if (now < prev) wrapOffset = (wrapOffset + MILLIS_WRAP_PHASE_MS) % CYCLE_MS;
+prev = now;
+return (now % CYCLE_MS + wrapOffset) % CYCLE_MS;
+}
+
 void loop() {
 pollSerial();
 updatePosture(); // 歩行中でなくても推定を続ける
 logPosture();
+const uint32_t now = millis();
+const uint32_t cycleMs = gaitClockMs(now); // 停止中も折り返しを検出する
 if (!gaitRunning) return;
 static uint32_t last = 0;
-const uint32_t now = millis();
 if (now - last < UPDATE_MS) return;
 last = now;
 
-const float basePhase = (now % CYCLE_MS) / (float)CYCLE_MS;
+const float basePhase = cycleMs / (float)CYCLE_MS;
 const float weight = blendWeight(now);
 for (int leg = 0; leg < 4; leg++) {
     updateLeg(leg, basePhase, weight);
