@@ -67,11 +67,14 @@ I2C BUS (keep leads short and clear of the servo bundle)
 
 ## Stage A - Nano firmware bring-up (Issue #3)
 
-Toolchain (command line, no IDE required):
+Toolchain (command line, no IDE required). Use Arduino CLI 1.6.0 to
+match the [firmware compile workflow](../.github/workflows/firmware-compile.yml).
 
 ```sh
-arduino-cli core install arduino:avr
-arduino-cli lib install "Adafruit PWM Servo Driver Library"
+arduino-cli core update-index
+arduino-cli core install arduino:avr@1.8.8
+arduino-cli lib install "Adafruit BusIO@1.17.4"
+arduino-cli lib install "Adafruit PWM Servo Driver Library@3.0.3"
 arduino-cli compile --fqbn arduino:avr:nano software/firmware/quadruped_nano
 arduino-cli upload -p <port> --fqbn arduino:avr:nano software/firmware/quadruped_nano
 ```
@@ -82,9 +85,8 @@ and record which variant this board needs below.
 
 Checklist - acceptance is "PWM output on all 8 channels":
 
-- [x] Sketch compiles with no errors - done 2026-11-11 (arduino-cli
-      1.6.0, arduino:avr 1.8.8, Adafruit PWM Servo Driver Library
-      3.0.3; flash 8186 bytes, RAM 304 bytes). Re-check after edits.
+- [x] Sketch compiles with no errors. See [Nano compile size](#nano-compile-size).
+      Re-check after edits.
 - [ ] Board flashes; note bootloader variant that worked: ________
 - [ ] I2C scan finds the PCA9685 at 0x40
 - [ ] With a single test servo (or servo tester / oscilloscope if
@@ -97,6 +99,17 @@ Checklist - acceptance is "PWM output on all 8 channels":
       robot holds the neutral pose and does not walk until `g` is
       sent. Check `?` prints help, `n` re-commands neutral, and
       `s <ch> <deg>` moves one channel
+
+### Nano compile size
+
+Nano compile on 2026-12-17 at 38afe06 for arduino:avr:nano used
+14,378 of 30,720 bytes of Flash (46%) and 842 of 2,048 bytes of static SRAM (41%).
+Built with Arduino CLI 1.6.0, arduino:avr 1.8.8, Adafruit BusIO 1.17.4,
+and Adafruit PWM Servo Driver Library 3.0.3.
+
+The AVR core supplies AVR GCC `7.3.0-atmel3.6.1-arduino7`, Wire 1.0, and
+SPI 1.0. Static allocation leaves 1,206 bytes of SRAM for stack and heap.
+The build ran on a host with no board attached.
 
 ### I2C failures and serial replies
 

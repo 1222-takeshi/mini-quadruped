@@ -1,10 +1,11 @@
 /*
 * ミニ四脚歩行ロボット ファームウェア (Arduino Nano 互換機 + PCA9685)
 *
-* コンパイル確認済み (2026-11-11): arduino-cli 1.6.0、
-* arduino:avr 1.8.8、Adafruit PWM Servo Driver Library 3.0.3 で
-* arduino:avr:nano 向けにコンパイル成功 (Flash 8186 bytes / RAM 304 bytes)。
-* 上記の確認とサイズは MPU-6050 対応を追加する前のもの。
+* Nano compile on 2026-12-17 at 38afe06 for arduino:avr:nano used
+* 14,378 of 30,720 bytes of Flash (46%) and 842 of 2,048 bytes of static SRAM (41%).
+* Built with Arduino CLI 1.6.0, arduino:avr 1.8.8, Adafruit BusIO 1.17.4,
+* and Adafruit PWM Servo Driver Library 3.0.3.
+*
 * フラッシュ書き込みと実機動作の確認は未実施 (docs/BRINGUP.md の Stage A)。
 *
 * シリアルコマンド (9600 bps, 改行終端): 起動時は歩行せず中立姿勢で保持する。
