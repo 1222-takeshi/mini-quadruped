@@ -180,6 +180,7 @@ class FirmwareDocConsistencyTest(unittest.TestCase):
         )
         self.assert_source_order(
             function_body(self.source, "setServoAngle"),
+            "deg=clampServoAngle(deg);servoCmd[ch]=deg;",
             "if(pwm.setPWM(ch,0,counts)!=0){",
             "if(pcaWriteFailures<UINT16_MAX)pcaWriteFailures++;pcaLastFailedChannel=ch;",
         )
@@ -191,22 +192,26 @@ class FirmwareDocConsistencyTest(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assert_source_order(
-                    self.handlers[command], f'{action};Serial.println("{reply}");',
+                    self.handlers[command], f'stopGait();{action};Serial.println("{reply}");',
                 )
         self.assert_source_order(
             self.handlers["g"],
-            'gaitRunning=!gaitRunning;Serial.println(gaitRunning?"gait on":"gait off");',
+            "if(gaitRunning){stopGait();}", "blendFromPose[ch]=servoCmd[ch];",
+            'gaitRunning=true;startBlend(false);', 'Serial.println(gaitRunning?"gait on":"gait off");',
         )
 
     def test_knee_offsets_follow_the_leg_in_neutral_and_gait(self):
         self.assertRegex(self.source, r"\bCH_KNEE\[4\]\s*=\s*\{1,\s*3,\s*5,\s*7\}")
-        for name in ("setNeutralPose", "updateLeg"):
+        for name in ("setNeutralPose", "legAngles"):
             with self.subTest(function=name):
                 self.assert_source_order(
                     function_body(self.source, name),
-                    "floatknee=SERVO_CENTER+KNEE_DIR[leg]*a2+KNEE_OFFSET[leg];",
-                    "setServoAngle(CH_KNEE[leg],knee);",
+                    "knee=SERVO_CENTER+KNEE_DIR[leg]*a2+KNEE_OFFSET[leg];",
                 )
+        self.assert_source_order(
+            function_body(self.source, "updateLeg"), "legAngles(leg,basePhase,gait,hip,knee);",
+            "setServoAngle(CH_KNEE[leg],knee);",
+        )
 
     def test_pca_status_reply_matches_bringup(self):
         self.assert_source_order(self.handlers["i"], "if(cmdLen==1)printPcaStatus();")
