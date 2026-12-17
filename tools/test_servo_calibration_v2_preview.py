@@ -44,26 +44,28 @@ class PreviewTest(unittest.TestCase):
         self.assertIn("neutral 123.5 deg, center 90 deg, dir -1, joint -33.5 deg, offset 0.0 deg", out)
         self.assertIn("hip_offset = {0.0, 0.0, 0.0, 0.0}", out)
         self.assertIn("knee_offset = {-25.0, -25.0, -25.0, -25.0}", out)
-        self.assertIn("KNEE_OFFSET = -25.0", out)
+        self.assertIn("KNEE_OFFSET[4] = {-25.0, -25.0, -25.0, -25.0}", out)
         self.assertIn("delta from default 0.0 deg", out)
         self.assertIn("Hardware calibration and safe ranges are unverified", out)
 
-    def test_knee_scalar_requires_exact_equality(self):
+    def test_distinct_knees_preserve_order_and_precision(self):
         data = record()
+        data["channels"]["FL_knee"]["neutral_cmd_deg"] = 126.8
+        data["channels"]["FR_knee"]["neutral_cmd_deg"] = 124.8
         data["channels"]["RR_knee"]["neutral_cmd_deg"] = "PRECISE"
         raw = json.dumps(data).replace('"PRECISE"', "125.80000000000000000000000000000001")
         out, _ = self.run_preview(raw, 0)
-        self.assertIn("knee_offset = {-25.0, -25.0, -25.0, -24.99999999999999999999999999999999}", out)
-        self.assertIn("require a firmware change", out)
-        self.assertNotIn("KNEE_OFFSET =", out)
+        offsets = "{-24.0, -26.0, -25.0, -24.99999999999999999999999999999999}"
+        self.assertIn(f"knee_offset = {offsets}", out)
+        self.assertIn(f"KNEE_OFFSET[4] = {offsets}", out)
 
-    def test_reversed_knee_round_trips_and_shares_scalar(self):
+    def test_reversed_knee_round_trips(self):
         data = record()
         for leg in ("FL", "FR", "RL", "RR"):
             data["channels"][f"{leg}_knee"]["neutral_cmd_deg"] = 150.8
         data["channels"]["RR_knee"].update(direction="-1", neutral_cmd_deg=29.2)
         out, _ = self.run_preview(data, 0)
-        self.assertIn("KNEE_OFFSET = 0.0", out)
+        self.assertIn("KNEE_OFFSET[4] = {0.0, 0.0, 0.0, 0.0}", out)
         knee_array = out.split("knee_offset = {")[1].split("}")[0]
         offsets = knee_array.split(", ")
         self.assertEqual(len(offsets), 4)

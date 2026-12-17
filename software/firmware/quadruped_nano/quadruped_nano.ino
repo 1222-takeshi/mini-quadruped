@@ -1,8 +1,8 @@
 /*
 * ミニ四脚歩行ロボット ファームウェア (Arduino Nano 互換機 + PCA9685)
 *
-* Nano compile on 2026-12-17 with PCA9685 status for arduino:avr:nano used
-* 14,704 of 30,720 bytes of Flash (47%) and 721 of 2,048 bytes of static SRAM (35%).
+* Nano compile on 2026-12-17 with per-leg knee offsets for arduino:avr:nano used
+* 14,760 of 30,720 bytes of Flash (48%) and 737 of 2,048 bytes of static SRAM (35%).
 * Built with Arduino CLI 1.6.0, arduino:avr 1.8.8, Adafruit BusIO 1.17.4,
 * and Adafruit PWM Servo Driver Library 3.0.3.
 *
@@ -48,13 +48,13 @@ const int PULSE_MAX_US = 2500; // 180 deg
 
 // サーボ変換の校正 (実機で詰める。gait.hpp の *_offset / *_dir に対応)
 const float SERVO_CENTER = 90.0;
-const float KNEE_OFFSET = -25.0; // 膝サーボの取付オフセット
 
 // 脚の定義: 0=FL(前左), 1=FR(前右), 2=RL(後左), 3=RR(後右)
 const float PHASE_OFFSET[4] = {0.0, 0.5, 0.5, 0.0}; // トロット (対角ペア)
 const int HIP_DIR[4] = {1, 1, 1, 1};
 const int KNEE_DIR[4] = {1, 1, 1, 1};
 const float HIP_OFFSET[4] = {0.0, 0.0, 0.0, 0.0};
+const float KNEE_OFFSET[4] = {-25.0, -25.0, -25.0, -25.0};
 const int CH_HIP[4] = {0, 2, 4, 6}; // PCA9685 チャンネル
 const int CH_KNEE[4] = {1, 3, 5, 7};
 
@@ -128,7 +128,7 @@ float stride = gaitStride * (right ? (1.0 + gaitTurn) : (1.0 - gaitTurn));
 footPosition(basePhase + PHASE_OFFSET[leg], stride, x, z);
 inverseKinematics(x, z, a1, a2);
 float hip = SERVO_CENTER + HIP_DIR[leg] * a1 + HIP_OFFSET[leg];
-float knee = SERVO_CENTER + KNEE_DIR[leg] * a2 + KNEE_OFFSET;
+float knee = SERVO_CENTER + KNEE_DIR[leg] * a2 + KNEE_OFFSET[leg];
 setServoAngle(CH_HIP[leg], hip);
 setServoAngle(CH_KNEE[leg], knee);
 }
@@ -220,7 +220,7 @@ for (int leg = 0; leg < 4; leg++) {
 float a1, a2;
 inverseKinematics(0.0, HIP_HEIGHT, a1, a2);
 float hip = SERVO_CENTER + HIP_DIR[leg] * a1 + HIP_OFFSET[leg];
-float knee = SERVO_CENTER + KNEE_DIR[leg] * a2 + KNEE_OFFSET;
+float knee = SERVO_CENTER + KNEE_DIR[leg] * a2 + KNEE_OFFSET[leg];
 setServoAngle(CH_HIP[leg], hip);
 setServoAngle(CH_KNEE[leg], knee);
 }

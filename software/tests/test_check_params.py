@@ -98,14 +98,13 @@ class CheckParamsTest(unittest.TestCase):
             ("DUTY", "duty"),
             ("SERVO_CENTER", "servo_center"),
             ("TURN", "turn"),
-            ("KNEE_OFFSET", "knee_offset"),
         ):
             with self.subTest(parameter=name):
                 result = self.run_checker((FIRMWARE, name, different_number))
                 self.assert_mismatch(result, label)
 
     def test_firmware_array_element_drift(self):
-        for label in ("phase_offset", "hip_dir", "knee_dir", "hip_offset"):
+        for label in ("phase_offset", "hip_dir", "knee_dir", "hip_offset", "knee_offset"):
             with self.subTest(parameter=label):
                 result = self.run_checker((FIRMWARE, label.upper(), change_last_element))
                 self.assert_mismatch(result, label)
@@ -113,6 +112,22 @@ class CheckParamsTest(unittest.TestCase):
     def test_single_cpp_knee_offset_drift(self):
         result = self.run_checker((GAIT, "knee_offset", change_last_element))
         self.assert_mismatch(result, "knee_offset")
+
+    def test_knee_offsets_are_compared_in_leg_order(self):
+        offsets = "{-24.0, -25.0, -26.0, -27.0}"
+        cpp = (GAIT, "knee_offset", lambda _: offsets)
+        self.assert_pass(self.run_checker(cpp, (FIRMWARE, "KNEE_OFFSET", lambda _: offsets)))
+        self.assert_mismatch(self.run_checker(
+            cpp, (FIRMWARE, "KNEE_OFFSET", lambda _: "{-25.0, -24.0, -26.0, -27.0}"),
+        ), "knee_offset")
+
+    def test_knee_offsets_require_four_entries(self):
+        for offsets in ("{-25.0, -25.0, -25.0}", "{-25.0, -25.0, -25.0, -25.0, -25.0}"):
+            with self.subTest(offsets=offsets):
+                self.assert_mismatch(self.run_checker(
+                    (GAIT, "knee_offset", lambda _: offsets),
+                    (FIRMWARE, "KNEE_OFFSET", lambda _: offsets),
+                ), "knee_offset")
 
     def test_missing_firmware_array_element(self):
         result = self.run_checker((

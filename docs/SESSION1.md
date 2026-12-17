@@ -98,7 +98,7 @@ Ordered checklist for [BRINGUP.md Stage B](BRINGUP.md#stage-b---per-servo-calibr
 
 **Reference neutral pose** (from [BRINGUP.md](BRINGUP.md#stage-b---per-servo-calibration-issue-4), foot at `x = 0`, `z = 95 mm`):
 - Joint angles: hip `-33.5 deg`, knee `+60.8 deg`.
-- Default servo commands (before per-leg dir/offset, knee offset `-25 deg`): hip `56.5 deg`, knee `125.8 deg`.
+- Default servo commands on each leg are hip `56.5 deg` and knee `125.8 deg`, with direction `+1`, hip offset `0 deg`, and knee offset `-25 deg`.
 
 Repeat the following in session order for each leg — **FL** (hip ch 0, knee ch 1), **FR** (hip ch 2, knee ch 3), **RL** (hip ch 4, knee ch 5), **RR** (hip ch 6, knee ch 7) — doing **hip first, then knee**:
 
@@ -108,13 +108,15 @@ Repeat the following in session order for each leg — **FL** (hip ch 0, knee ch
 - [ ] `[pm]` Send `n` to command the reference neutral pose, then test direction and travel with `s <ch> <deg>` across `+/-20 deg` around neutral.
 - [ ] `[user]` Measure angular error against the reference neutral pose and verify motion direction matches the model (hip forward/back, knee bending backward) with smooth, binding-free travel.
 - [ ] `[pm]` Record `dir` (`+1` or `-1` if reversed) and `offset` for that joint in the [BRINGUP.md Stage B recording table](BRINGUP.md#stage-b---per-servo-calibration-issue-4).
-- [ ] `[pm]` After all 4 legs are measured, enter the final values in **both** [`software/gait.hpp`](../software/gait.hpp) (`GaitConfig`) and [`software/firmware/quadruped_nano/quadruped_nano.ino`](../software/firmware/quadruped_nano/quadruped_nano.ino) (convert `KNEE_OFFSET` to a 4-element array if legs need distinct offsets), then run `make test`, re-compile, and re-flash the Nano.
+- [ ] `[pm]` After all 4 legs are measured, enter the final values in **both** [`software/gait.hpp`](../software/gait.hpp) (`GaitConfig`) and [`software/firmware/quadruped_nano/quadruped_nano.ino`](../software/firmware/quadruped_nano/quadruped_nano.ino) in FL, FR, RL, RR order. Run `make -C software test check-params`, re-compile, and re-flash the Nano.
 - [ ] `[pm]` Send `n` over serial after re-flashing.
 - [ ] `[user]` Verify all four legs now match the reference neutral pose (`x = 0`, `z = 95 mm`, hip `-33.5 deg`, knee `+60.8 deg`) with no binding or continuous buzz.
 
 **Optional hardware-free recorder:** `python3 tools/servo_calibration_recorder.py` walks channels 0–7 in the checklist order, sends only the documented `s <ch> <deg>` / `n` commands to the bundled Nano mock (it does not open a serial port, flash, or send `g`), and records replies plus your observed direction, offset, and safe min/max range notes in `calibration_record/calibration.json`. The record is marked `"transport": "mock"`; mock replies are not hardware confirmation. It saves after every step, can be resumed after a skipped step, `quit`, or interruption, and `--check` reports missing steps without prompting. It does not compute offsets, safe-range limits, or acceptance; enter final values in the firmware and C++ config per the checklist.
 
 **Read-only preview:** `python3 tools/servo_calibration_preview.py [--dir calibration_record]` reads `calibration.json` and prints the recorded offset notes verbatim plus a proposed `hip_dir`/`knee_dir` (`HIP_DIR`/`KNEE_DIR`) in FL, FR, RL, RR order when every direction is `+1` or `-1`. It never writes files, sends commands, or edits `software/gait.hpp` or the firmware. Offsets are not previewed because the free-text notes have no defined units and cannot distinguish an observed error from a final offset. It exits 2 (preview incomplete) on valid records and 1 on a missing or invalid record; mock data only, so hardware values stay unverified.
+
+For synthetic numeric records, use [the v2 preview](CALIBRATION_OFFSET_FORMAT.md). It derives offsets from recorded neutral commands and prints four values for each joint for the host and sketch.
 
 **Stop conditions (Section 2):**
 - Servo buzz that does not stop (horn pushing a mechanical stop or link binding) — immediately send `c` or disconnect battery, refit the horn one spline tooth over, and log on Issue #4.

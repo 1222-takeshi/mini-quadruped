@@ -102,13 +102,14 @@ Checklist - acceptance is "PWM output on all 8 channels":
 
 ### Nano compile size
 
-Nano compile on 2026-12-17 with PCA9685 status for arduino:avr:nano used
-14,704 of 30,720 bytes of Flash (47%) and 721 of 2,048 bytes of static SRAM (35%).
+Nano compile on 2026-12-17 with per-leg knee offsets for arduino:avr:nano used
+14,760 of 30,720 bytes of Flash (48%) and 737 of 2,048 bytes of static SRAM (35%).
 Built with Arduino CLI 1.6.0, arduino:avr 1.8.8, Adafruit BusIO 1.17.4,
 and Adafruit PWM Servo Driver Library 3.0.3.
 
 The AVR core supplies AVR GCC `7.3.0-atmel3.6.1-arduino7`, Wire 1.0, and
-SPI 1.0. Static allocation leaves 1,327 bytes of SRAM for stack and heap.
+SPI 1.0. Static allocation leaves 1,311 bytes of SRAM for stack and heap.
+The knee array adds 56 bytes of Flash and 16 bytes of static SRAM compared with the scalar build.
 The build ran on a host with no board attached.
 
 ### I2C failures and serial replies
@@ -158,8 +159,8 @@ These are source-level observations for the Nano sketch.
 
 Reference neutral pose (from the C++ model, foot at x=0, z=95 mm):
 hip joint -33.5 deg, knee joint +60.8 deg, i.e. servo commands of
-hip 56.5 deg and knee 125.8 deg with the default knee offset of
--25 deg, before per-leg direction/offset corrections.
+hip 56.5 deg and knee 125.8 deg with direction +1, hip offset 0 deg,
+and knee offset -25 deg on every leg.
 
 Procedure, repeated per leg (FL, FR, RL, RR), servos fitted to the
 frame but the robot suspended:
@@ -180,8 +181,9 @@ frame but the robot suspended:
    safe min/max angle range in the table.
 5. Enter the final values in BOTH places that must stay in sync:
    `software/gait.hpp` (`GaitConfig`) and
-   `software/firmware/quadruped_nano/quadruped_nano.ino`. Re-run `make test` after
-   editing the C++ config.
+   `software/firmware/quadruped_nano/quadruped_nano.ino`. Use FL, FR, RL, RR
+   order for both offset arrays. Run `make -C software test check-params`
+   after editing the values.
 6. Post-calibration cross-check (robot still on the stand, feet free):
    after flashing the calibrated values, command the boot neutral pose
    (`n` or reset), then start gait (`g`) and sweep `u <stride> <duty> <turn>`

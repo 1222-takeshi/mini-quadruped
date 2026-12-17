@@ -9,15 +9,16 @@ Run: python3 check_params.py   (or: make check-params)
 """
 import re
 import sys
+from pathlib import Path
 
+SOFTWARE = Path(__file__).resolve().parent
 HPP_GEO = "leg_ik.hpp"
 HPP_GAIT = "gait.hpp"
 INO = "firmware/quadruped_nano/quadruped_nano.ino"
 
 
 def read(path):
-    with open(path, encoding="utf-8") as f:
-        return f.read()
+    return (SOFTWARE / path).read_text(encoding="utf-8")
 
 
 def num(text, pattern):
@@ -35,9 +36,11 @@ def arr(text, pattern):
 failures = 0
 
 
-def check(label, cpp, ino):
+def check(label, cpp, ino, *, count=None):
     global failures
     ok = cpp is not None and ino is not None and cpp == ino
+    if ok and count is not None:
+        ok = len(cpp) == count
     print(f"    {'OK' if ok else 'NG'}  {label}: C++={cpp} firmware={ino}")
     if not ok:
         failures += 1
@@ -64,13 +67,8 @@ ino_phase = arr(ino, r"PHASE_OFFSET\[4\] = \{([^}]+)\}")
 check("phase_offset", cpp_phase, ino_phase)
 
 cpp_knee = arr(gait, r"knee_offset = \{([^}]+)\}")
-ino_knee = num(ino, r"KNEE_OFFSET = (-?[\d.]+)")
-knee_ok = cpp_knee is not None and ino_knee is not None and \
-    all(v == ino_knee for v in cpp_knee)
-print(f"    {'OK' if knee_ok else 'NG'}  knee_offset: C++={cpp_knee} "
-      f"firmware(single)={ino_knee}")
-if not knee_ok:
-    failures += 1
+ino_knee = arr(ino, r"KNEE_OFFSET\[4\] = \{([^}]+)\}")
+check("knee_offset", cpp_knee, ino_knee, count=4)
 
 for name, cpp_pat, ino_pat in (("hip_dir", r"hip_dir = \{([^}]+)\}",
                                 r"HIP_DIR\[4\] = \{([^}]+)\}"),
