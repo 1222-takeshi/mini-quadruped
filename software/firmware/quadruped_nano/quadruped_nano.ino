@@ -1,8 +1,9 @@
 /*
 * ミニ四脚歩行ロボット ファームウェア (Arduino Nano 互換機 + PCA9685)
 *
-* Nano compile on 2026-12-17 with gait smoothing for arduino:avr:nano used
-* 15,800 of 30,720 bytes of Flash (51%) and 833 of 2,048 bytes of static SRAM (40%).
+* Nano compile on 2026-12-17 for arduino:avr:nano, with gait smoothing and IMU
+* sample buffer initialization, used 15,800 of 30,720 bytes of Flash (51%) and
+* 833 of 2,048 bytes of static SRAM (40%).
 * Built with Arduino CLI 1.6.0, arduino:avr 1.8.8, Adafruit BusIO 1.17.4,
 * and Adafruit PWM Servo Driver Library 3.0.3.
 *
@@ -244,7 +245,7 @@ unsigned long now = millis();
 if (!imuPresent || now - lastRead < UPDATE_MS) return;
 lastRead = now;
 
-uint8_t b[14]; // accel xyz, temp, gyro xyz (各 2 バイト)
+uint8_t b[14] = {}; // accel xyz, temp, gyro xyz (各 2 バイト)
 if (!imuRead(0x3B, b, sizeof(b))) return; // 失敗したサンプルは使わない
 float ax = toInt16(b) / ACCEL_LSB_PER_G;
 float ay = toInt16(b + 2) / ACCEL_LSB_PER_G;

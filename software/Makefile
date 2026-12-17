@@ -4,6 +4,7 @@ CXXFLAGS ?= -std=c++17 -Wall -Wextra -O2
 LIB_SRC := leg_ik.cpp gait.cpp posture.cpp
 LIB_OBJ := $(LIB_SRC:.cpp=.o)
 TEST_BIN := tests/test_main
+NANO_TRACE := build/nano_gait_trace
 
 .PHONY: all test clean check-params stability gait-plot sweep turn servo-command-rates urdf check-urdf
 
@@ -20,8 +21,14 @@ tests/test_main.o: tests/test_main.cpp leg_ik.hpp gait.hpp posture.hpp
 $(TEST_BIN): $(LIB_OBJ) tests/test_main.o
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
-test: $(TEST_BIN)
+$(NANO_TRACE): tests/test_nano_gait_trace.cpp gait.cpp leg_ik.cpp gait.hpp leg_ik.hpp \
+              firmware/quadruped_nano/quadruped_nano.ino $(wildcard tests/nano_stubs/*.h)
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -I tests/nano_stubs $(filter %.cpp,$^) -o $@
+
+test: $(TEST_BIN) $(NANO_TRACE)
 	./$(TEST_BIN)
+	./$(NANO_TRACE)
 
 check-params:
 	python3 check_params.py
@@ -62,4 +69,4 @@ check-urdf:
 
 clean:
 	rm -f $(LIB_OBJ) tests/test_main.o $(TEST_BIN) tools/stability_check tools/gait_plot tools/gait_sweep tools/turn_check tools/servo_command_rates
-	rm -f tools/gait_transition_jumps tools/gait_blend_eval
+	rm -f tools/gait_transition_jumps tools/gait_blend_eval $(NANO_TRACE)
