@@ -156,6 +156,9 @@ jobs:
       - name: Test gait tick timing probe
         run: python3 software/tools/test_gait_tick_timing.py
 
+      - name: Test Nano tick log analyzer
+        run: python3 tools/test_nano_tick_timing.py
+
       - name: Test local Markdown links and repository paths
         run: python3 tools/test_doc_links.py
 
