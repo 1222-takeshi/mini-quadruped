@@ -7,6 +7,13 @@ validation found a problem or missing input, and 1 means the file could
 not be loaded as a synthetic v2 record. For v1 records, use the existing
 recorder and preview.
 
+`python3 tools/servo_calibration_v2_recorder.py --dir DIR` writes such a
+record from the bundled Nano mock only: same channel order and commands as
+the v1 recorder, `neutral_cmd_deg` stored as typed (blank or `unknown`
+stays `null`), save after every step, resume, and `--check` for missing
+steps. It computes nothing; the preview above does the derivation. The v1
+recorder and its records are unchanged.
+
 Everything below is derived from the current sources: `tools/servo_calibration_recorder.py`,
 `tools/servo_calibration_preview.py`, `software/gait.hpp` / `gait.cpp`,
 `software/firmware/quadruped_nano/quadruped_nano.ino`,

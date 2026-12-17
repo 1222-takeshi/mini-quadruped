@@ -15,8 +15,31 @@ from unittest.mock import Mock
 import servo_calibration_recorder as v1
 import servo_calibration_v2_preview as preview
 import servo_calibration_v2_recorder as rec
+from nano_serial_mock import MockNano
 
 EXACT = "125.80000000000000000000000000000001"
+
+
+def answers(neutrals, directions=None):
+    out = []
+    for i, neutral in enumerate(neutrals):
+        out += ["", (directions or ["+1"] * 8)[i], neutral, "", ""]
+    return out
+
+
+def defaults():
+    return [str(cmd) for _, _, _, cmd in v1.JOINTS]
+
+
+class Feed:
+    def __init__(self, items):
+        self.items, self.prompts = list(items), []
+
+    def __call__(self, prompt):
+        self.prompts.append(prompt)
+        if not self.items:
+            raise EOFError
+        return self.items.pop(0)
 
 
 class RecorderV2Test(unittest.TestCase):
@@ -26,6 +49,12 @@ class RecorderV2Test(unittest.TestCase):
         self.dir = Path(tmp.name) / "cal"
         self.path = self.dir / v1.RECORD_FILE
         self.lines = []
+
+    def record(self, items):
+        nano = MockNano(timeout=0, sleep=lambda _: None)
+        nano.write = Mock(wraps=nano.write)
+        feed = Feed(items)
+        return rec.run(self.dir, nano, feed, self.lines.append), feed, nano
 
     def preview(self, status):
         result = subprocess.run([sys.executable, preview.__file__, "--dir", str(self.dir)],
@@ -37,6 +66,66 @@ class RecorderV2Test(unittest.TestCase):
         out = []
         with contextlib.redirect_stderr(io.StringIO()):
             return rec.main(["--dir", str(self.dir), "--check"], out=out.append), out
+
+    def test_complete_record_passes_preview_with_exact_numbers(self):
+        neutrals = defaults()
+        neutrals[0], neutrals[7] = "123.5", EXACT
+        directions = ["-1"] + ["+1"] * 7
+        code, feed, nano = self.record(answers(neutrals, directions))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(feed.prompts), 8 * 5)
+        sent = [c.args[0].decode().strip() for c in nano.write.call_args_list]
+        expected = [cmd for _, _, ch, n in v1.JOINTS for _, cmd, _ in v1._steps(ch, n) if cmd]
+        self.assertEqual(sent, expected)
+        self.assertFalse(any(cmd.split()[0] == "g" for cmd in sent))
+        raw = self.path.read_text(encoding="utf-8")
+        self.assertIn(f'"neutral_cmd_deg": {EXACT}', raw)
+        data = json.loads(raw)
+        self.assertEqual(data["schema"], preview.SCHEMA)
+        self.assertEqual(data["transport"], "mock")
+        for row in data["channels"].values():
+            self.assertNotIn("offset", row)
+            self.assertEqual(row["offset_note"], "unknown")
+        self.assertEqual(self.check()[0], 0)
+        out = self.preview(0)
+        self.assertIn("dir -1, joint -33.5 deg, offset 0.0 deg", out)
+        self.assertIn("-24.99999999999999999999999999999999}", out)
+        self.assertIn("require a firmware change", out)
+
+    def test_numeric_prompt(self):
+        for text, value in (("125.8", Decimal("125.8")), ("-25", Decimal("-25")),
+                            ("1e1", Decimal("10")), ("", None), ("unknown", None)):
+            with self.subTest(text=text):
+                self.assertEqual(rec._prompt("neutral_cmd_deg", "FL_hip", 0, "hip",
+                                             Feed([text]), self.lines.append), value)
+        for text in ("abc", "nan", "inf", "-Infinity", "+5", ".5", "0x10", "1_000", "١٢٣"):
+            with self.subTest(text=text):
+                feed = Feed([text, "skip"])
+                self.assertIs(rec._prompt("neutral_cmd_deg", "FL_hip", 0, "hip",
+                                          feed, self.lines.append), v1._SKIP)
+                self.assertEqual(len(feed.prompts), 2)
+
+    def test_quit_resume_and_unknown_direction(self):
+        first = ["", "unknown", "note", "", "", "+1", "quit"]
+        code, feed, _ = self.record(first)
+        self.assertEqual(code, 2)
+        self.assertEqual(len(feed.prompts), 7)  # neutral is not asked without a direction
+        code, out = self.check()
+        self.assertEqual(code, 2)
+        missing = out[1]
+        for step in ("FL_hip:direction", "FL_hip:neutral_cmd_deg", "FL_knee:neutral_cmd_deg"):
+            self.assertIn(step, missing)
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["channels"]["FL_hip"]["extra"] = {"keep": [1, 2]}
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        resume = ["-1", "123.5", EXACT, "", ""] + answers(defaults()[2:])
+        code, feed, nano = self.record(resume)
+        self.assertEqual(code, 0, self.lines)
+        self.assertEqual(nano.write.call_count, 4 * 6)  # completed channels send nothing
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(data["channels"]["FL_hip"]["extra"], {"keep": [1, 2]})
+        self.assertEqual(data["channels"]["FL_hip"]["offset_note"], "note")
+        self.preview(0)
 
     def test_saved_synthetic_record_is_exact_checked_and_previewed(self):
         self.dir.mkdir()
@@ -81,15 +170,17 @@ class RecorderV2Test(unittest.TestCase):
         ]
         self.dir.mkdir()
         for raw in cases:
-            with self.subTest(raw=raw):
-                self.path.write_text(raw, encoding="utf-8")
-                stderr = io.StringIO()
-                with contextlib.redirect_stderr(stderr):
-                    code = rec.main(["--dir", str(self.dir), "--check"], out=Mock())
-                self.assertEqual(code, 1)
-                self.assertIn(str(self.path), stderr.getvalue())
-                self.assertEqual(self.path.read_text(encoding="utf-8"), raw)
-                self.assertEqual(list(self.dir.iterdir()), [self.path])
+            for flags in ([], ["--check"]):
+                with self.subTest(raw=raw, flags=flags):
+                    self.path.write_text(raw, encoding="utf-8")
+                    stderr, prompt = io.StringIO(), Mock()
+                    with contextlib.redirect_stderr(stderr):
+                        code = rec.main(["--dir", str(self.dir), *flags], input_fn=prompt, out=Mock())
+                    self.assertEqual(code, 1)
+                    self.assertIn(str(self.path), stderr.getvalue())
+                    prompt.assert_not_called()
+                    self.assertEqual(self.path.read_text(encoding="utf-8"), raw)
+                    self.assertEqual(list(self.dir.iterdir()), [self.path])
 
 if __name__ == "__main__":
     unittest.main()
