@@ -55,6 +55,10 @@ def load(path):
                           parse_constant=reject_constant, object_pairs_hook=unique_object)
     except FileNotFoundError:
         return {"schema": SCHEMA, "transport": v1.TRANSPORT, "reference": REFERENCE, "channels": {}}
+    except OSError as exc:
+        if exc.filename is None and exc.errno is not None:
+            raise OSError(exc.errno, exc.strerror, str(path)) from exc
+        raise
     except (ValueError, RecursionError) as exc:
         raise ValueError(f"failed to load {path}: {exc}") from exc
     if (not isinstance(data, dict) or data.get("schema") != SCHEMA
@@ -148,6 +152,15 @@ def _exchange(transport, command, expected):
         return "transport_error", b"", str(exc)
 
 
+def _write_transcript_row(log, row):
+    try:
+        log.write(json.dumps(row) + "\n")
+    except OSError as exc:
+        if exc.filename is None and exc.errno is not None:
+            raise OSError(exc.errno, exc.strerror, log.name) from exc
+        raise
+
+
 def run(directory, transport, input_fn=input, out=print):
     """Return 0 complete, 2 incomplete, 1 error and 130 on transport interrupt."""
     directory = Path(directory)
@@ -165,9 +178,10 @@ def run(directory, transport, input_fn=input, out=print):
             reply, status = b"", "interrupted"
         except OSError:
             reply, status = b"", "transport_error"
-        log.write(json.dumps({"channel": None, "step": "startup", "command": None, "expected": HELP,
-                              "transport": v1.TRANSPORT, "reply": reply.decode("latin-1"),
-                              "status": status}) + "\n")
+        _write_transcript_row(log, {
+            "channel": None, "step": "startup", "command": None, "expected": HELP,
+            "transport": v1.TRANSPORT, "reply": reply.decode("latin-1"), "status": status,
+        })
         if status != "ok":
             out(f"startup (boot banner): {status}")
             return 130 if status == "interrupted" else 1
@@ -183,7 +197,7 @@ def run(directory, transport, input_fn=input, out=print):
                     status, reply, error = _exchange(transport, command, expected)
                     row = {"channel": key, "channel_number": ch, "step": step, "command": command,
                            "expected": expected, "reply": reply.decode("latin-1"), "status": status}
-                    log.write(json.dumps(dict(row, error=error) if error else row) + "\n")
+                    _write_transcript_row(log, dict(row, error=error) if error else row)
                     if status != "ok":
                         out(f"{key} ({command}): {status}")
                         return 130 if status == "interrupted" else 1
