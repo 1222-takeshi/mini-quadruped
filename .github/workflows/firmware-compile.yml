@@ -39,6 +39,10 @@ jobs:
         run: |
           arduino-cli core update-index
           arduino-cli core install arduino:avr@1.8.8
+          # Adafruit BusIO is a transitive dependency of the PWM Servo Driver
+          # library. Install it first, pinned, so the dependency resolver
+          # finds it already present and never picks a different version.
+          arduino-cli lib install "Adafruit BusIO@1.17.4"
           arduino-cli lib install "Adafruit PWM Servo Driver Library@3.0.3"
 
       - name: List installed cores and libraries
