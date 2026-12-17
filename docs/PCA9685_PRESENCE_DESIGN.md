@@ -1,11 +1,9 @@
 # PCA9685 Presence and Write-Failure Detection: Design Note
 
-**Status: design only.** This note changes no firmware behavior, adds no
-serial reply, defines no acceptance criteria, and makes no claim about real
-hardware. Everything below is derived from the sketch source, the pinned
-library sources, and the existing I2C notes in
-[BRINGUP.md](BRINGUP.md#i2c-failures-and-serial-replies). Nothing was flashed
-or measured. Behavior on a real bus is untested.
+The sketch implements option B with P1. The read-only `i` reply and
+boot sequence are documented in [BRINGUP.md](BRINGUP.md#i2c-failures-and-serial-replies).
+The design analysis below describes the sketch before this change and uses
+the pinned library sources. Hardware behavior remains untested.
 
 ## 1. Problem
 
@@ -196,16 +194,15 @@ No hardware is needed for any item below.
 
 `MockNano(pca_fault=PcaFaultPrototype(...))` accepts injected boot probe and
 write outcomes via `pca_present` and `pca_write_ok`. The mock records the
-boot result and latches a failed write in Python state. Each test supplies
-its own `counter_max` to exercise saturation. Constructing a new mock
-samples the next boot result and clears the latch before the boot writes.
+boot result and latches a failed write in Python state. Tests can override
+`counter_max` to exercise saturation. Constructing a new mock samples the
+next boot result and clears the latch before the boot writes.
 The prototype follows the current sketch's boot write sequence for either
 probe result. Call `gait_tick()` to model one scheduled update while gait is
 running.
 
 Run `python3 tools/test_pca_fault_mock.py` to exercise the transitions and
-compare serial output against the default mock. Status wording, acceptance
-criteria, and firmware decisions remain open. The prototype simulates
+compare serial output against the default mock. The prototype simulates
 returned outcomes only. Bus timing, stalls, and PWM output need hardware.
 
 ## 8. Recommendation
@@ -227,11 +224,3 @@ independent decision, since it needs core-level verification.
 Rationale: it uses only return values the pinned libraries already expose,
 needs no hardware-derived thresholds, keeps the current serial contract
 intact, and fits the existing mock/consistency-test pattern.
-
-## 9. Open items
-
-- Decide boot behavior after a failed probe (section 5).
-- Decide status command name and reply wording in the implementation PR.
-- Update BRINGUP "I2C failures and serial replies" and the consistency
-  tests together with any implementation, since they currently assert the
-  statuses are unchecked.

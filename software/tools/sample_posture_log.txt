@@ -1,4 +1,4 @@
-cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, p=posture log on/off, u <stride> <duty> <turn>=gait params, ?=help
+cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, p=posture log on/off, u <stride> <duty> <turn>=gait params, i=PCA9685 status, ?=help
 log on
 P 1.00 R -2.00
 P -1.00 R 2.00
