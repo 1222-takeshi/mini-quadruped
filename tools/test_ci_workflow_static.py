@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Check the repository's block-style CI workflows without a YAML dependency."""
 
+import json
+import os
 import re
 import shlex
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -13,6 +18,7 @@ FIRMWARE = "firmware-compile.yml"
 FIELD = re.compile(r"^( *)(?:- +)?([\w-]+):(?: +|$)(.*)$")
 HOSTED_RUNNER = re.compile(r"(?:ubuntu|windows|macos)-(?:latest|\d+(?:\.\d+)?)(?:-arm|-intel)?")
 FIRMWARE_ACTIONS = {"actions/checkout", "arduino/setup-arduino-cli"}
+FIRMWARE_COMPILE = ("python3", "software/firmware/compile_with_size_summary.py")
 ARDUINO_SETUP = {
     ("core", "update-index"),
     ("core", "install"),
@@ -166,7 +172,7 @@ class WorkflowStaticTest(unittest.TestCase):
                 else:
                     self.fail(f"Unsupported host check command: {program}")
 
-    def test_firmware_workflow_only_sets_up_and_compiles(self):
+    def test_firmware_workflow_only_sets_up_compiles_and_summarizes(self):
         for line, _, key, value, _ in self.workflows[FIRMWARE]:
             if key == "uses":
                 with self.subTest(line=line):
@@ -176,20 +182,116 @@ class WorkflowStaticTest(unittest.TestCase):
         sketches = []
         for line, words in self.commands(FIRMWARE):
             with self.subTest(line=line, command=shlex.join(words)):
-                self.assertEqual(words[0], "arduino-cli")
-                if words[1:2] == ("compile",):
-                    # Accept the board flag in either common spelling and keep
-                    # upload and binary export options outside the allowed flags.
+                if words[:2] == FIRMWARE_COMPILE:
+                    self.assertTrue(self.repository_path(words[1]).is_file(), words[1])
+                    # Keep upload and export options outside the allowed flags.
                     args = " ".join(words[2:-1])
-                    self.assertRegex(args, r"^(?:--fqbn[ =]|-b )\S+$")
+                    self.assertRegex(args, r"^(?:--fqbn[ =]|-b )arduino:avr:nano$")
                     self.assertFalse(words[-1].startswith("-"), "Expected a sketch path")
                     sketch = self.repository_path(words[-1])
                     self.assertTrue((sketch / f"{sketch.name}.ino").is_file(), sketch)
                     sketches.append(sketch)
                 else:
+                    self.assertEqual(words[0], "arduino-cli")
                     self.assertTrue(words[1:] == ("version",) or words[1:3] in ARDUINO_SETUP,
                                     "Expected an Arduino CLI setup command")
-        self.assertTrue(sketches, "No Arduino sketch compile found")
+        self.assertEqual(len(sketches), 1, "Expected one Arduino sketch compile")
+
+
+class FirmwareSummaryTest(unittest.TestCase):
+    """Synthetic wrapper tests with a fake CLI and invented sizes."""
+
+    FAKE_CLI = """#!/usr/bin/env python3
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+with open(os.environ["FAKE_CLI_LOG"], "a") as log:
+    print(json.dumps(args), file=log)
+if args[0] == "compile":
+    print("Synthetic compiler diagnostic", file=sys.stderr)
+    if os.environ["FAKE_CLI_MODE"] != "missing":
+        print("Sketch uses 123 bytes (0%) of program storage space. Maximum is 30720 bytes.")
+        print("Global variables use 45 bytes (2%) of dynamic memory.")
+    sys.exit(7 if os.environ["FAKE_CLI_MODE"] == "failed" else 0)
+
+responses = {
+    ("version", "--json"): {"VersionString": "0.0.1"},
+    ("core", "list", "--json"): {
+        "platforms": [{"id": "arduino:avr", "installed_version": "0.0.2"}],
+    },
+    ("lib", "list", "--json"): {
+        "installed_libraries": [
+            {"library": {"name": "Adafruit BusIO", "version": "0.0.3"}},
+            {"library": {"name": "Adafruit PWM Servo Driver Library", "version": "0.0.4"}},
+        ],
+    },
+}
+print(json.dumps(responses[tuple(args)]))
+"""
+
+    def run_wrapper(self, mode, summary_is_directory=False):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            cli = temp / "arduino-cli"
+            cli.write_text(self.FAKE_CLI, encoding="utf-8")
+            cli.chmod(0o755)
+            summary = temp / "job summary.md"
+            if summary_is_directory:
+                summary.mkdir()
+            else:
+                summary.write_text("Existing text\n", encoding="utf-8")
+            log = temp / "cli.log"
+            compile_args = ["--fqbn", "arduino:avr:nano", "software/firmware/quadruped_nano"]
+            result = subprocess.run(
+                [sys.executable, FIRMWARE_COMPILE[1], *compile_args],
+                cwd=ROOT,
+                env={
+                    **os.environ,
+                    "PATH": f"{temp}{os.pathsep}{os.environ['PATH']}",
+                    "GITHUB_STEP_SUMMARY": str(summary),
+                    "FAKE_CLI_LOG": str(log),
+                    "FAKE_CLI_MODE": mode,
+                },
+                capture_output=True,
+                text=True,
+            )
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            expected = [["compile", *compile_args]]
+            if mode != "failed":
+                expected.extend([
+                    ["version", "--json"],
+                    ["core", "list", "--json"],
+                    ["lib", "list", "--json"],
+                ])
+            self.assertEqual(calls, expected)
+            self.assertIn("Synthetic compiler diagnostic", result.stdout)
+            return result, summary.read_text() if summary.is_file() else ""
+
+    def test_reports_compile_lines_and_tool_versions(self):
+        result, summary = self.run_wrapper("success")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(summary.startswith("Existing text\n"))
+        for line in result.stdout.splitlines()[1:]:
+            self.assertIn(f"\n{line}\n", summary)
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        for item in (commit, "arduino:avr:nano", "0.0.1", "arduino:avr@0.0.2", "0.0.3", "0.0.4"):
+            self.assertIn(f"`{item}`", summary)
+
+    def test_compile_failure_survives_and_leaves_summary_alone(self):
+        result, summary = self.run_wrapper("failed")
+        self.assertEqual(result.returncode, 7)
+        self.assertEqual(summary, "Existing text\n")
+
+    def test_missing_size_lines_and_write_errors_do_not_fail_build(self):
+        result, summary = self.run_wrapper("missing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("No size line starting with 'Sketch uses'.", summary)
+        self.assertIn("No size line starting with 'Global variables use'.", summary)
+        result, _ = self.run_wrapper("success", summary_is_directory=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Unable to write Nano firmware size summary", result.stderr)
 
 
 if __name__ == "__main__":
