@@ -51,4 +51,4 @@ jobs:
           arduino-cli lib list
 
       - name: Compile sketch
-        run: arduino-cli compile --fqbn arduino:avr:nano software/firmware/quadruped_nano
+        run: python3 software/firmware/compile_with_size_summary.py --fqbn arduino:avr:nano software/firmware/quadruped_nano
