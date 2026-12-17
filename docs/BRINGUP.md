@@ -102,26 +102,31 @@ Checklist - acceptance is "PWM output on all 8 channels":
 
 ### Nano compile size
 
-Nano compile on 2026-12-17 at 38afe06 for arduino:avr:nano used
-14,378 of 30,720 bytes of Flash (46%) and 842 of 2,048 bytes of static SRAM (41%).
+Nano compile on 2026-12-17 with PCA9685 status for arduino:avr:nano used
+14,704 of 30,720 bytes of Flash (47%) and 721 of 2,048 bytes of static SRAM (35%).
 Built with Arduino CLI 1.6.0, arduino:avr 1.8.8, Adafruit BusIO 1.17.4,
 and Adafruit PWM Servo Driver Library 3.0.3.
 
 The AVR core supplies AVR GCC `7.3.0-atmel3.6.1-arduino7`, Wire 1.0, and
-SPI 1.0. Static allocation leaves 1,206 bytes of SRAM for stack and heap.
+SPI 1.0. Static allocation leaves 1,327 bytes of SRAM for stack and heap.
 The build ran on a host with no board attached.
 
 ### I2C failures and serial replies
 
 These are source-level observations for the Nano sketch.
 
-- **PCA9685 missing or writes failing.** The sketch ignores the result
-  of `pwm.begin()` and each `setPWM()` call. If the I2C calls return,
-  the boot banner and replies such as `center`, `set`, and `neutral`
-  can still appear after a NACK, with no separate I2C error reply.
-  `gait on` reports the gait toggle, and failed writes do not stop gait
-  updates. Use the Stage A scan at `0x40` and output checks on all eight
-  channels to verify PWM.
+- **PCA9685 status.** Send `i` for one read-only reply, for example
+  `pca9685 boot=present write_failures=0 last_channel=-1`.
+  `boot` records the startup probe as `present` or `absent`. The setup
+  still calls `setPWMFreq()` and commands neutral after either result.
+  `write_failures` counts failed `setPWM()` calls since reset, including
+  boot pose, manual commands and gait. It saturates at 65,535.
+  `last_channel` is -1 until the first failure and tracks the most recent
+  failed channel (0–7), even at saturation. Successful writes and queries
+  leave the latch intact. Replies such as `center`, `set`, `neutral`,
+  and `gait on` still report command handling when the calls return.
+  The status covers returned probe and servo-write results. Use the Stage A
+  scan for bus discovery and the output checks to verify PWM.
 - **MPU-6050 missing or startup probe failing.** Startup requires
   `WHO_AM_I` to read `0x68` and the wake write to succeed. Otherwise
   `p` replies `no imu` for that boot. When the shared bus is usable,

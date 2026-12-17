@@ -57,7 +57,7 @@ Ordered checklist for [BRINGUP.md Stage A](BRINGUP.md#stage-a---nano-firmware-br
 - [ ] `[user]` Plug **one** test MG90S into channel 0, verify polarity, then connect the 2S Li-Ion to the UBEC.
 - [ ] `[pm]` Open serial monitor at **9600 bps, newline-terminated** (`\n` or `\r`) and verify startup + commands from `quadruped_nano.ino`:
   - On power-up/reset: robot holds neutral pose (does not walk) and prints the help line.
-  - `?` -> prints `cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, p=posture log on/off, u <stride> <duty> <turn>=gait params, ?=help`.
+  - `?` -> prints `cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, p=posture log on/off, u <stride> <duty> <turn>=gait params, i=PCA9685 status, ?=help`.
   - `c` -> prints `center`; servo moves to 90 deg (~1500 us).
   - `s 0 0`, `s 0 90`, `s 0 180` -> each prints `set`; servo moves cleanly across ~500 / 1500 / 2500 us at 50 Hz.
   - `n` -> prints `neutral`; servo moves to channel 0 neutral angle (~56.5 deg).

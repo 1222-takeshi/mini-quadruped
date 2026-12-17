@@ -5,13 +5,13 @@ Mirrors the command handling in software/firmware/quadruped_nano/quadruped_nano.
 so scripts that drive a session (send a command, read the reply) can be tested
 off-device. It models the serial protocol only: no servo, PWM, gait or IMU math.
 
-Covered: n, c, s <ch> <deg>, g, p, u <stride> <duty> <turn>, ?; lines ended by \\n
+Covered: n, c, s <ch> <deg>, g, p, u <stride> <duty> <turn>, i, ?; lines ended by \\n
 or \\r, empty lines ignored, the 32-byte line buffer (31 chars kept, a truncated `u`
 line is rejected), unknown commands answered with nothing, and the help line
 printed once at boot. Reads follow pyserial's timeout rule: readline() returns
 b"" when no full line is waiting. `responsive=False` models a silent device.
 This is a host serial timeout. `imu_present` selects the simulated IMU startup
-result. An optional `pca_fault` prototype tracks injected outcomes in Python.
+result. `i` reports simulated PCA9685 outcomes, with optional `pca_fault` injection.
 Serial replies provide no evidence of I2C activity, recovery, or PWM.
 
 `s` follows parseServoArgs() in the firmware (strtol for ch, strtod for deg, the
@@ -28,11 +28,12 @@ import sys
 import time
 
 HELP = ("cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, "
-        "p=posture log on/off, u <stride> <duty> <turn>=gait params, ?=help")
+        "p=posture log on/off, u <stride> <duty> <turn>=gait params, i=PCA9685 status, ?=help")
 GAIT_USAGE = "usage: u <stride 10-60> <duty 0.4-0.75> <turn -0.6..0.6>"
 SERVO_USAGE = "usage: s <ch 0-7> <deg>"
 CMD_BUF = 32  # char cmdBuf[32] in the firmware: 31 chars + '\0'
 SERVO_COUNT = 8
+PCA_WRITE_FAILURE_MAX = 65535
 GAIT_DEFAULTS = (36.0, 0.5, 0.0)  # STRIDE, DUTY, TURN
 GAIT_RANGES = ((10.0, 60.0), (0.4, 0.75), (-0.6, 0.6))
 
@@ -61,10 +62,10 @@ class PcaFaultPrototype:
 
     Set `pca_present` before constructing a MockNano to select its boot probe
     result. Set `pca_write_ok` before boot or between write batches to inject
-    their result. The caller supplies a synthetic counter ceiling.
+    their result. Tests can supply a lower counter ceiling.
     """
 
-    def __init__(self, pca_present=True, pca_write_ok=True, *, counter_max):
+    def __init__(self, pca_present=True, pca_write_ok=True, *, counter_max=PCA_WRITE_FAILURE_MAX):
         if type(counter_max) is not int or counter_max < 1:
             raise ValueError("counter_max must be a positive integer")
         self.pca_present = pca_present
@@ -72,6 +73,7 @@ class PcaFaultPrototype:
         self._counter_max = counter_max
         self.boot_present = None
         self.write_failures = 0
+        self.last_failed_channel = -1
 
     @property
     def write_failed(self):
@@ -80,10 +82,12 @@ class PcaFaultPrototype:
     def _boot(self):
         self.boot_present = self.pca_present
         self.write_failures = 0
+        self.last_failed_channel = -1
 
-    def _record_writes(self, count):
+    def _record_writes(self, channels):
         if not self.pca_write_ok:
-            self.write_failures = min(self.write_failures + count, self._counter_max)
+            self.write_failures = min(self.write_failures + len(channels), self._counter_max)
+            self.last_failed_channel = channels[-1]
 
 
 class MockNano:
@@ -98,11 +102,9 @@ class MockNano:
         self.servo = {}  # ch -> last commanded deg (unclamped, as sent)
         self._buf, self._truncated, self._out = "", False, b""
         self.is_open = True
-        self._pca_fault = pca_fault
-        if pca_fault is not None:
-            pca_fault._boot()
-            # Model the current sketch's neutral writes after either probe result.
-            self._record_pca_writes(SERVO_COUNT)
+        self._pca_fault = PcaFaultPrototype() if pca_fault is None else pca_fault
+        self._pca_fault._boot()
+        self._record_pca_writes()  # Boot neutral writes follow either probe result.
         if boot_banner:
             self._println(HELP)
 
@@ -138,14 +140,13 @@ class MockNano:
         self.is_open = False
 
     def gait_tick(self):
-        """Simulate one scheduled gait update for the opt-in PCA prototype."""
+        """Simulate one scheduled gait update for PCA status reporting."""
         if self.gait_running:
-            self._record_pca_writes(SERVO_COUNT)
+            self._record_pca_writes()
 
     # ----- firmware behaviour -----
-    def _record_pca_writes(self, count):
-        if self._pca_fault is not None:
-            self._pca_fault._record_writes(count)
+    def _record_pca_writes(self, channels=range(SERVO_COUNT)):
+        self._pca_fault._record_writes(channels)
 
     def _println(self, text):
         if self.responsive:
@@ -168,11 +169,11 @@ class MockNano:
         cmd = line[0]
         if cmd == "n":
             self.gait_running = False
-            self._record_pca_writes(SERVO_COUNT)
+            self._record_pca_writes()
             self._println("neutral")
         elif cmd == "c":
             self.gait_running = False
-            self._record_pca_writes(SERVO_COUNT)
+            self._record_pca_writes()
             self._println("center")
         elif cmd == "g":
             self.gait_running = not self.gait_running
@@ -187,6 +188,11 @@ class MockNano:
             self._println("log on" if self.posture_logging else "log off")
         elif cmd == "u":
             self._set_gait(line[1:])
+        elif line == "i":
+            fault = self._pca_fault
+            boot = "present" if fault.boot_present else "absent"
+            self._println(f"pca9685 boot={boot} write_failures={fault.write_failures}"
+                          f" last_channel={fault.last_failed_channel}")
         elif cmd == "?":
             self._println(HELP)
 
@@ -197,8 +203,9 @@ class MockNano:
             self._println(SERVO_USAGE)
             return
         self.gait_running = False
-        self.servo[int(m.group(1))] = deg
-        self._record_pca_writes(1)
+        ch = int(m.group(1))
+        self.servo[ch] = deg
+        self._record_pca_writes((ch,))
         self._println("set")
 
     def _set_gait(self, args):  # setGaitParams(): all three valid or nothing changes

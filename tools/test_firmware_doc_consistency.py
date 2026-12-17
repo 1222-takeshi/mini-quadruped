@@ -170,17 +170,20 @@ class FirmwareDocConsistencyTest(unittest.TestCase):
         self.assertIn(f"AVR core {core[1]} Wire header", doc)
         self.assertIn(f"ArduinoCore-avr/blob/{core[1]}/libraries/Wire/src/Wire.h", doc)
 
-    def test_pwm_commands_reply_after_writes_with_unchecked_status(self):
+    def test_pwm_status_capture_preserves_boot_order_and_command_replies(self):
         # A change to error handling here calls for reviewing the runbook's
         # interpretation of the serial replies.
         setup = function_body(self.source, "setup")
-        self.assertRegex(setup, r"(?m)^\s*pwm\.begin\(\);")
         self.assert_source_order(
-            setup, "pwm.begin();", "pwm.setPWMFreq(PWM_FREQ);", "setNeutralPose();", "printHelp();",
+            setup, "pcaBootPresent=pwm.begin();pwm.setPWMFreq(PWM_FREQ);setNeutralPose();",
+            "initImu();", "printHelp();",
         )
         self.assert_source_order(
-            function_body(self.source, "setServoAngle"), ";pwm.setPWM(ch,0,counts);",
+            function_body(self.source, "setServoAngle"),
+            "if(pwm.setPWM(ch,0,counts)!=0){",
+            "if(pcaWriteFailures<UINT16_MAX)pcaWriteFailures++;pcaLastFailedChannel=ch;",
         )
+        self.assertEqual(len(re.findall(r"\bpwm\s*\.\s*setPWM\s*\(", self.source)), 1)
         for command, action, reply in (
             ("n", "setNeutralPose()", "neutral"),
             ("c", "setAllCenter()", "center"),
@@ -194,6 +197,17 @@ class FirmwareDocConsistencyTest(unittest.TestCase):
             self.handlers["g"],
             'gaitRunning=!gaitRunning;Serial.println(gaitRunning?"gait on":"gait off");',
         )
+
+    def test_pca_status_reply_matches_bringup(self):
+        self.assert_source_order(self.handlers["i"], "if(cmdLen==1)printPcaStatus();")
+        self.assert_source_order(
+            function_body(self.source, "printPcaStatus"),
+            'Serial.print(F("pca9685 boot="));',
+            'Serial.print(pcaBootPresent?F("present"):F("absent"));',
+            'Serial.print(F(" write_failures="));Serial.print(pcaWriteFailures);',
+            'Serial.print(F(" last_channel="));Serial.println(static_cast<int>(pcaLastFailedChannel));',
+        )
+        self.assertIn("`pca9685 boot=present write_failures=0 last_channel=-1`", self.docs["BRINGUP.md"])
 
     def test_imu_startup_checks_identity_and_wake_before_enabling_logging(self):
         self.assert_source_order(

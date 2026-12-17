@@ -1,8 +1,8 @@
 /*
 * ミニ四脚歩行ロボット ファームウェア (Arduino Nano 互換機 + PCA9685)
 *
-* Nano compile on 2026-12-17 at 38afe06 for arduino:avr:nano used
-* 14,378 of 30,720 bytes of Flash (46%) and 842 of 2,048 bytes of static SRAM (41%).
+* Nano compile on 2026-12-17 with PCA9685 status for arduino:avr:nano used
+* 14,704 of 30,720 bytes of Flash (47%) and 721 of 2,048 bytes of static SRAM (35%).
 * Built with Arduino CLI 1.6.0, arduino:avr 1.8.8, Adafruit BusIO 1.17.4,
 * and Adafruit PWM Servo Driver Library 3.0.3.
 *
@@ -12,7 +12,7 @@
 *   n = 中立姿勢, c = 全サーボ raw 90°, s <ch> <deg> = 個別サーボ指定,
 *   g = 歩行の開始/停止トグル, p = 姿勢ログの開始/停止トグル,
 *   u <stride> <duty> <turn> = 歩容パラメータ変更 (再起動で既定値に戻る),
-*   ? = ヘルプ表示。校正手順は docs/BRINGUP.md。
+*   i = PCA9685 状態表示, ? = ヘルプ表示。校正手順は docs/BRINGUP.md。
 *
 * 依存ライブラリ: Adafruit PWM Servo Driver Library
 * (ライブラリマネージャからインストール。Wire は標準ライブラリ)
@@ -72,13 +72,19 @@ float gaitDuty = DUTY;
 float gaitTurn = TURN;
 
 Adafruit_PWMServoDriver pwm = Adafruit_PWMServoDriver(0x40);
+bool pcaBootPresent = false;
+uint16_t pcaWriteFailures = 0;
+int8_t pcaLastFailedChannel = -1;
 
 void setServoAngle(int ch, float deg) {
 if (deg < 0.0) deg = 0.0;
 if (deg > 180.0) deg = 180.0;
 float us = PULSE_MIN_US + (PULSE_MAX_US - PULSE_MIN_US) * deg / 180.0;
 int counts = (int)(us * 4096.0 * PWM_FREQ / 1000000.0);
-pwm.setPWM(ch, 0, counts);
+if (pwm.setPWM(ch, 0, counts) != 0) {
+if (pcaWriteFailures < UINT16_MAX) pcaWriteFailures++;
+pcaLastFailedChannel = ch;
+}
 }
 
 // 足先軌跡: gait.cpp の foot_position と同じ (支持期=直線, 遊脚期=楕円の上半分)
@@ -225,7 +231,16 @@ for (int ch = 0; ch < 8; ch++) setServoAngle(ch, SERVO_CENTER);
 }
 
 void printHelp() {
-Serial.println("cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, p=posture log on/off, u <stride> <duty> <turn>=gait params, ?=help");
+Serial.println(F("cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, p=posture log on/off, u <stride> <duty> <turn>=gait params, i=PCA9685 status, ?=help"));
+}
+
+void printPcaStatus() {
+Serial.print(F("pca9685 boot="));
+Serial.print(pcaBootPresent ? F("present") : F("absent"));
+Serial.print(F(" write_failures="));
+Serial.print(pcaWriteFailures);
+Serial.print(F(" last_channel="));
+Serial.println(static_cast<int>(pcaLastFailedChannel));
 }
 
 // 空白で区切られた数値を 1 つ読み、[lo, hi] 内なら true。p は読んだ分だけ進む
@@ -296,6 +311,7 @@ postureLogging = !postureLogging;
 Serial.println(postureLogging ? "log on" : "log off");
 }
 else if (line[0] == 'u') { setGaitParams(line + 1); }
+else if (line[0] == 'i') { if (cmdLen == 1) printPcaStatus(); }
 else if (line[0] == '?') { printHelp(); }
 }
 
@@ -325,7 +341,7 @@ Wire.begin();
 #if defined(WIRE_HAS_TIMEOUT)
 Wire.setWireTimeout(25000, true); // バス異常で停止し続けないようにする
 #endif
-pwm.begin();
+pcaBootPresent = pwm.begin();
 pwm.setPWMFreq(PWM_FREQ);
 setNeutralPose();
 initImu();
