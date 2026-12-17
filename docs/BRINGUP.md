@@ -102,17 +102,17 @@ Checklist - acceptance is "PWM output on all 8 channels":
 
 ### Nano compile size
 
-Nano compile on 2026-12-17 for arduino:avr:nano, with gait smoothing and IMU
-sample buffer initialization, used 15,800 of 30,720 bytes of Flash (51%) and
-833 of 2,048 bytes of static SRAM (40%).
+Nano compile on 2026-12-17 for arduino:avr:nano, with gait smoothing, IMU
+sample buffer initialization, and millis() wrap handling, used 15,934 of
+30,720 bytes of Flash (51%) and 841 of 2,048 bytes of static SRAM (41%).
 Built with Arduino CLI 1.6.0, arduino:avr 1.8.8, Adafruit BusIO 1.17.4,
 and Adafruit PWM Servo Driver Library 3.0.3.
 
 The AVR core supplies AVR GCC `7.3.0-atmel3.6.1-arduino7`, Wire 1.0, and
-SPI 1.0. Static allocation leaves 1,215 bytes of SRAM for stack and heap.
-Gait smoothing adds 1,040 bytes of Flash and 96 bytes of static SRAM
-compared with the preceding build. Initializing the IMU sample buffer had
-no effect on either figure.
+SPI 1.0. Static allocation leaves 1,207 bytes of SRAM for stack and heap.
+The millis() wrap fix adds 134 bytes of Flash and 8 bytes of static SRAM
+compared with the preceding build (15,800 bytes of Flash, 833 bytes of
+static SRAM).
 The build ran on a host with no board attached.
 
 ### I2C failures and serial replies
