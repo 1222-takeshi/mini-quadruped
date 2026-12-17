@@ -19,6 +19,7 @@ tools/stability_check
 /software/tools/servo_command_rates
 /software/tools/gait_transition_jumps
 /software/tools/gait_blend_eval
+/software/tools/gait_tick_timing
 !cad/fusion360/exports/*.step
 !cad/fusion360/exports/*.stl
 session1_record/

@@ -10,7 +10,7 @@ NANO_TRACE := build/nano_gait_trace
 
 all: $(TEST_BIN)
 
-.PHONY: gait-transition-jumps gait-blend-eval
+.PHONY: gait-transition-jumps gait-blend-eval gait-tick-timing
 
 %.o: %.cpp %.hpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -61,6 +61,11 @@ gait-blend-eval: tools/gait_blend_eval.cpp gait.cpp leg_ik.cpp
 	$(CXX) $(CXXFLAGS) $^ -o tools/gait_blend_eval
 	./tools/gait_blend_eval
 
+gait-tick-timing: tools/gait_tick_timing.cpp firmware/quadruped_nano/quadruped_nano.ino \
+                  $(wildcard tests/nano_stubs/*.h)
+	$(CXX) $(CXXFLAGS) -I tests/nano_stubs $< -o tools/gait_tick_timing
+	./tools/gait_tick_timing
+
 urdf:
 	python3 ../tools/make_urdf.py
 
@@ -69,4 +74,4 @@ check-urdf:
 
 clean:
 	rm -f $(LIB_OBJ) tests/test_main.o $(TEST_BIN) tools/stability_check tools/gait_plot tools/gait_sweep tools/turn_check tools/servo_command_rates
-	rm -f tools/gait_transition_jumps tools/gait_blend_eval $(NANO_TRACE)
+	rm -f tools/gait_transition_jumps tools/gait_blend_eval tools/gait_tick_timing $(NANO_TRACE)

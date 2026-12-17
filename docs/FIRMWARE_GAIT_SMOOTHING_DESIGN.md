@@ -162,8 +162,11 @@ costs less than a gait source. Two things interact with the time budget:
 - If a tick overruns, `last = now` resets the schedule rather than catching up,
   so overruns lengthen effective spacing.
 
-A host test cannot measure this. A one-off `micros()` bracket around the update
-on a real Nano is the measurement, and it is not done or claimed here.
+A host test cannot measure this. The host-only `make -C software gait-tick-timing`
+probe counts math calls and host wall time for steady, held-pose blend, and
+gait-to-gait blend ticks; its timing is not Nano/AVR timing and it sets no pass
+criteria. A one-off `micros()` bracket around the update on a real Nano is the
+measurement, and it is not done or claimed here.
 
 ## 8. Protocol preservation
 
