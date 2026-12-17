@@ -1,6 +1,6 @@
 # Firmware Gait Smoothing: Design Note
 
-**Status: design only.** This note changes no firmware behavior, adds no
+**Status: 500 ms smoothstep implemented and covered by a host sketch trace.** The design below predates implementation. This note changes no firmware behavior, adds no
 serial command or reply, defines no acceptance criteria, and does not decide
 whether to adopt smoothing. It makes no claim about real hardware. Everything
 below comes from reading `quadruped_nano.ino` and from the host-only
