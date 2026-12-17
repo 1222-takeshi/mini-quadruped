@@ -53,6 +53,70 @@ class NanoMockTest(unittest.TestCase):
         self.assertEqual(self.send("s 8 45"), mock.SERVO_USAGE)
         self.assertTrue(self.nano.gait_running)  # rejected s leaves the gait running
 
+    def test_timed_blend_queues_latest_valid_update_and_wraps(self):
+        self.nano = mock.MockNano(boot_banner=False, timeout=0, track_gait_blend=True)
+        self.assertEqual(self.send("u 30 0.5 0"), "ok")
+        self.assertFalse(self.nano.blending)
+        self.assertEqual(self.send("g"), "gait on")
+        self.assertTrue(self.nano.blending)
+        self.nano.gait_tick(0xFFFFFFF0)
+        self.assertEqual(self.send("u 20 0.6 -0.3"), "ok")
+        self.assertEqual(self.send("u 40 0.7 0.3"), "ok")
+        self.assertEqual(self.send("u 25 0.6 1"), mock.GAIT_USAGE)
+        self.assertEqual(self.send("u 25 0.6 0" + " " * 30), mock.GAIT_USAGE)
+        self.nano.gait_tick(483)
+        self.assertTrue(self.nano.blending)
+        self.assertEqual(self.nano.gait, [30, 0.5, 0])
+        self.nano.gait_tick(484)
+        self.assertTrue(self.nano.blending)
+        self.assertEqual(self.nano.gait, [40, 0.7, 0.3])
+        self.assertIsNone(self.nano.pending_gait)
+        self.nano.gait_tick(520)
+        self.nano.gait_tick(1019)
+        self.assertTrue(self.nano.blending)
+        self.nano.gait_tick(1020)
+        self.assertFalse(self.nano.blending)
+        self.assertEqual(self.send("u 50 0.5 0.1"), "ok")
+        self.assertEqual(self.nano.gait, [50, 0.5, 0.1])
+        self.assertTrue(self.nano.blending)
+
+    def test_timed_blend_stop_keeps_pending_params_for_restart(self):
+        for command, reply in (("g", "gait off"), ("n", "neutral"),
+                               ("c", "center"), ("s 3 120", "set")):
+            with self.subTest(command=command):
+                self.nano = mock.MockNano(boot_banner=False, timeout=0, track_gait_blend=True)
+                self.assertEqual(self.send("g"), "gait on")
+                self.nano.gait_tick(100)
+                self.assertEqual(self.send("u 20 0.6 0"), "ok")
+                self.assertEqual(self.send("s 8 90"), mock.SERVO_USAGE)
+                self.assertTrue(self.nano.blending)
+                self.assertEqual(self.send(command), reply)
+                self.assertFalse(self.nano.gait_running)
+                self.assertFalse(self.nano.blending)
+                self.assertIsNone(self.nano.pending_gait)
+                self.assertEqual(self.nano.gait, [20, 0.6, 0])
+                self.assertEqual(self.send("g"), "gait on")
+                self.assertTrue(self.nano.blending)
+
+    def test_timed_blend_snapshots_manual_and_injected_frames(self):
+        self.nano = mock.MockNano(boot_banner=False, timeout=0, track_gait_blend=True)
+        self.assertEqual(self.send("c"), "center")
+        self.assertEqual(self.send("s 3 200"), "set")
+        manual_frame = (90, 90, 90, 180, 90, 90, 90, 90)
+        self.assertEqual(self.send("g"), "gait on")
+        self.assertEqual(self.nano.blend_from_pose, manual_frame)
+        self.nano.gait_tick(100, commanded_angles=manual_frame)
+        gait_frame = (89, 92, 88, 177, 92, 89, 89, 91)
+        self.nano.gait_tick(180, commanded_angles=gait_frame)
+        self.assertEqual(self.nano.blend_from_pose, manual_frame)
+        self.assertEqual(self.send("g"), "gait off")
+        self.nano.gait_tick(200)
+        self.assertEqual(tuple(self.nano.servo_cmd), gait_frame)
+        self.assertEqual(self.send("g"), "gait on")
+        self.assertEqual(self.nano.blend_from_pose, gait_frame)
+        self.assertEqual(self.send("n"), "neutral")
+        self.assertEqual(tuple(self.nano.servo_cmd), (None,) * 8)
+
     def test_posture_log_toggle_with_imu(self):
         nano = mock.MockNano(imu_present=True, boot_banner=False)
         for want in (b"log on\r\n", b"log off\r\n"):
@@ -115,6 +179,7 @@ class NanoMockTest(unittest.TestCase):
                      "gait on", "gait off", "no imu", "log on", "log off", "ok"):
             self.assertIn(text, literals, text)
         self.assertIn("char cmdBuf[%d];" % mock.CMD_BUF, source)
+        self.assertIn(f"const unsigned long BLEND_MS = {mock.GAIT_BLEND_MS};", source)
         for name, value in zip(("STRIDE", "DUTY", "TURN"), mock.GAIT_DEFAULTS):
             self.assertEqual(float(re.search(rf"const float {name} = ([-\d.]+);", source)[1]), value)
         ranges = re.findall(r"parseInRange\(args, ([-\d.]+)f, ([-\d.]+)f", source)
