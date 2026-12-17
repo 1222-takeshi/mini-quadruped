@@ -58,6 +58,7 @@ Ordered checklist for [BRINGUP.md Stage A](BRINGUP.md#stage-a---nano-firmware-br
 - [ ] `[pm]` Open serial monitor at **9600 bps, newline-terminated** (`\n` or `\r`) and verify startup + commands from `quadruped_nano.ino`:
   - On power-up/reset: robot holds neutral pose (does not walk) and prints the help line.
   - `?` -> prints `cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, p=posture log on/off, u <stride> <duty> <turn>=gait params, i=PCA9685 status, ?=help`.
+  - For diagnostics, use read-only `i` before `c` and after the final all-channel `n` to record the boot probe and latched servo write failures.
   - `c` -> prints `center`; servo moves to 90 deg (~1500 us).
   - `s 0 0`, `s 0 90`, `s 0 180` -> each prints `set`; servo moves cleanly across ~500 / 1500 / 2500 us at 50 Hz.
   - `n` -> prints `neutral`; servo moves to channel 0 neutral angle (~56.5 deg).
@@ -71,8 +72,18 @@ Ordered checklist for [BRINGUP.md Stage A](BRINGUP.md#stage-a---nano-firmware-br
 
 **Optional mock serial check:** Run `python3 tools/session1_serial_check.py` to check the startup banner and serial replies in order with the Nano mock (IMU omitted).
 Each run saves a new `section1_mock_*.jsonl` transcript under `session1_record/` (override with `--dir`).
-The script stops at the first reply mismatch or timeout. After an interruption, rerun from startup to create a fresh transcript.
-The mock timeout is a host wait for a serial line. A matching reply confirms serial behavior only.
+It queries `i` after help and after the final `n`. It never sends `g`.
+Each successful query prints the mock status and stores its raw reply and parsed `pca_status` fields
+(`boot`, `write_failures`, and `last_channel`) on the corresponding transcript row.
+`boot=absent` means the startup probe reported no board. The failure count includes writes made
+before the first query, including boot neutral. A positive count and the last failed channel
+are diagnostic observations. Either boot result and any representable failure count can pass the serial check.
+
+The script stops at the first malformed or unexpected reply, missing or incomplete line, or transport error.
+The failed row keeps the raw reply and serial outcome, with parsed fields present only for a valid status line.
+The mock timeout is a host wait for a serial line. Rerun from startup after an interruption.
+Prior transcripts, including those without `i` rows, and the arrival records are preserved.
+A matching reply confirms serial behavior only.
 Use the bench procedure above for flash, the `0x40` scan, PWM, servo motion and power checks.
 See [I2C failures and serial replies](BRINGUP.md#i2c-failures-and-serial-replies) for what the sketch reports when I2C fails.
 
