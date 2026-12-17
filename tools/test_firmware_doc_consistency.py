@@ -198,6 +198,16 @@ class FirmwareDocConsistencyTest(unittest.TestCase):
             'gaitRunning=!gaitRunning;Serial.println(gaitRunning?"gait on":"gait off");',
         )
 
+    def test_knee_offsets_follow_the_leg_in_neutral_and_gait(self):
+        self.assertRegex(self.source, r"\bCH_KNEE\[4\]\s*=\s*\{1,\s*3,\s*5,\s*7\}")
+        for name in ("setNeutralPose", "updateLeg"):
+            with self.subTest(function=name):
+                self.assert_source_order(
+                    function_body(self.source, name),
+                    "floatknee=SERVO_CENTER+KNEE_DIR[leg]*a2+KNEE_OFFSET[leg];",
+                    "setServoAngle(CH_KNEE[leg],knee);",
+                )
+
     def test_pca_status_reply_matches_bringup(self):
         self.assert_source_order(self.handlers["i"], "if(cmdLen==1)printPcaStatus();")
         self.assert_source_order(

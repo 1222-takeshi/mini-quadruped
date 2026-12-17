@@ -74,10 +74,13 @@ class RecorderV2Test(unittest.TestCase):
         code, feed, nano = self.record(answers(neutrals, directions))
         self.assertEqual(code, 0)
         self.assertEqual(len(feed.prompts), 8 * 5)
-        sent = [c.args[0].decode().strip() for c in nano.write.call_args_list]
-        expected = [cmd for _, _, ch, n in v1.JOINTS for _, cmd, _ in v1._steps(ch, n) if cmd]
+        sent = [c.args[0] for c in nano.write.call_args_list]
+        expected = []
+        for ch in range(8):
+            lo, hi = ("36.5", "76.5") if ch % 2 == 0 else ("105.8", "145.8")
+            expected.extend((f"s {ch} 90\n".encode("ascii"), b"n\n",
+                             f"s {ch} {lo}\n".encode("ascii"), f"s {ch} {hi}\n".encode("ascii")))
         self.assertEqual(sent, expected)
-        self.assertFalse(any(cmd.split()[0] == "g" for cmd in sent))
         raw = self.path.read_text(encoding="utf-8")
         self.assertIn(f'"neutral_cmd_deg": {EXACT}', raw)
         data = json.loads(raw)
@@ -90,7 +93,7 @@ class RecorderV2Test(unittest.TestCase):
         out = self.preview(0)
         self.assertIn("dir -1, joint -33.5 deg, offset 0.0 deg", out)
         self.assertIn("-24.99999999999999999999999999999999}", out)
-        self.assertIn("require a firmware change", out)
+        self.assertIn("KNEE_OFFSET[4] = {", out)
 
     def test_numeric_prompt(self):
         for text, value in (("125.8", Decimal("125.8")), ("-25", Decimal("-25")),
@@ -150,7 +153,7 @@ class RecorderV2Test(unittest.TestCase):
         self.assertEqual(self.check()[0], 0)
         out = self.preview(0)
         self.assertIn("-24.99999999999999999999999999999999}", out)
-        self.assertIn("require a firmware change", out)
+        self.assertIn("KNEE_OFFSET[4] = {", out)
         self.assertEqual(list(self.dir.iterdir()), [self.path])
 
     def test_invalid_records_are_refused_untouched(self):

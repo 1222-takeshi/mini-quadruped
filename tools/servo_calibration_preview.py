@@ -61,9 +61,7 @@ def preview(record, out=print):
     out("Offset preview unavailable. servo-calibration-record/1 stores free-text notes "
         "without defined units or a way to distinguish observed error from final offset.")
     out("  software/gait.hpp supports per-leg hip_offset and knee_offset.")
-    out("  Nano firmware supports per-leg HIP_OFFSET[4] and one shared KNEE_OFFSET.")
-    out("  Distinct per-leg knee offsets would require a firmware change. "
-        "The record cannot establish whether offsets differ.")
+    out("  Nano firmware supports per-leg HIP_OFFSET[4] and KNEE_OFFSET[4].")
     out("Mock data only. Hardware calibration and safe ranges are unverified.")
     # This record format cannot supply a complete direction and offset proposal.
     return 2

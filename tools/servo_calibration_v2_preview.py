@@ -86,10 +86,7 @@ def preview(data):
     print("Proposed offsets in FL, FR, RL, RR order")
     print(f"  gait.hpp: hip_offset = {hip}, knee_offset = {knee}")
     print(f"  Nano sketch: HIP_OFFSET[4] = {hip}")
-    if len(set(offsets["knee"])) == 1:
-        print(f"  Nano sketch: KNEE_OFFSET = {offsets['knee'][0]}")
-    else:
-        print("  Distinct per-leg knee offsets require a firmware change.")
+    print(f"  Nano sketch: KNEE_OFFSET[4] = {knee}")
     return 0
 
 

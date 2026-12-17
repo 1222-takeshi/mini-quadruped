@@ -1,6 +1,6 @@
 # Numeric Calibration Offset Record: Design Note
 
-**Status: read-only prototype for synthetic v2 records.** Run
+**Status: read-only preview for synthetic v2 records.** Run
 `python3 tools/servo_calibration_v2_preview.py --dir DIR` with a synthetic
 `calibration.json`. Exit 0 means the offset preview is complete, 2 means
 validation found a problem or missing input, and 1 means the file could
@@ -41,8 +41,8 @@ anything the repo has not already defined.
 | `setServoAngle()` silently clamps to [0, 180]. `make test` requires every generated command within [0, 180]. | sketch, `test_main.cpp` |
 | Defaults: `hip_offset = {0,0,0,0}`, `knee_offset = {-25,-25,-25,-25}`. | `gait.hpp`, BRINGUP |
 | Reference neutral: joint hip -33.5 deg, knee +60.8 deg, so default commands 56.5 / 125.8 (both assume `dir = +1`). | BRINGUP, SESSION1 |
-| C++ has per-leg `hip_offset` and `knee_offset`. The sketch has per-leg `HIP_OFFSET[4]` but one scalar `KNEE_OFFSET`. | `gait.hpp`, sketch line 50 |
-| `check_params.py` passes the knee check only if all four C++ knee offsets equal the scalar. | `check_params.py` |
+| C++ and the sketch use per-leg hip and knee offset arrays. | `gait.hpp`, sketch |
+| `check_params.py` checks that the two knee arrays have four matching entries in leg order. | `check_params.py` |
 | The recorder sends `n` and `neutral +/- 20` using the default neutral commands (56.5 / 125.8) regardless of any recorded `dir`. | recorder `JOINTS`, `_steps()` |
 | Recorder `offset` is a prompt answer of any text; loader validates only `commands`. Preview prints strings and flags non-strings. | recorder `_prompt`, `Record.__init__`, preview |
 
@@ -140,31 +140,16 @@ rounded docs is an open item (section 9).
 The recorder keeps its current promise: it computes nothing. Only the
 read-only preview gains the arithmetic above, and it prints, never writes.
 
-## 5. The per-leg knee issue
+## 5. Per-leg knee offsets
 
-The record is per channel, so it can always hold four distinct knee values.
-The constraint is downstream:
+The v2 preview prints four derived knee values for both
+`GaitConfig.knee_offset` and the sketch's `KNEE_OFFSET[4]`. The order is
+FL, FR, RL, RR, matching `JOINTS`, the `Leg` indices, and
+`CH_KNEE = {1,3,5,7}`. The preview leaves the record and both sources untouched.
 
-| Target | Per-leg knee offsets |
-|---|---|
-| `GaitConfig.knee_offset` | supported |
-| Sketch `KNEE_OFFSET` (scalar, used at lines 124 and 216) | **not supported** |
-| `check_params.py` knee check | passes only if C++ values all equal the scalar |
-
-Design:
-
-1. Recording is never blocked by the firmware limitation. Four values are
-   recorded as measured.
-2. The preview prints `knee_offset = {a, b, c, d}` for `gait.hpp`. For the
-   sketch it prints a scalar only when all four derived knee offsets are
-   exactly equal. Otherwise it states that a firmware change is required and
-   proposes no scalar. It must not average or pick one.
-3. The firmware change (`KNEE_OFFSET[4]` at both use sites) is a separate
-   behavior-change PR. It must update `check_params.py` (array regex) and
-   its tests in the same PR, because the current check would otherwise fail
-   by design. SESSION1 Section 2 already anticipates the conversion.
-4. Order everywhere is FL, FR, RL, RR, matching `JOINTS`, `Leg` indices, and
-   `CH_KNEE = {1,3,5,7}`.
+The sketch uses the corresponding leg entry for boot neutral, the `n`
+command, and gait updates. All four defaults are -25 servo degrees,
+matching the former firmware scalar and the existing host defaults.
 
 ## 6. Legacy free-text migration
 
@@ -245,8 +230,8 @@ pattern in `tools/`:
    offset using the section 4 examples, including the `dir -1` case; exit
    code stays 2 until every field is present and valid; output never claims
    hardware verification; no file is written.
-4. **Per-leg knee:** four equal knees print a sketch scalar; unequal knees
-   print the `gait.hpp` array and the firmware-change notice, with no scalar.
+4. **Per-leg knee:** equal and distinct knees both print four values in leg
+   order for `gait.hpp` and the sketch.
 5. **Clamp report:** a value whose neutral or `+/- 20` point leaves [0, 180]
    is reported as clamped; a value inside is silent. No other threshold exists.
 6. **Round-trip:** a derived offset fed through the formula reproduces
@@ -255,9 +240,8 @@ pattern in `tools/`:
 7. **Migration:** `/1` input leaves the source byte-identical; output has
    `offset_note` equal to the old text, `neutral_cmd_deg` null, preserved
    `transport: mock`; a free-text offset never produces a number.
-8. **Consistency:** after the firmware array change (separate PR), extend
-   `check_params.py` tests for per-leg `KNEE_OFFSET[4]`; keep `make test` and
-   `python3 software/check_params.py` green.
+8. **Consistency:** check matching knee arrays, drift on either side, and leg
+   order with `check_params.py`. Run `make -C software test check-params`.
 9. **Docs:** `SESSION1.md` and `BRINGUP.md` wording is updated with the
    implementation and covered by the existing doc-consistency tests.
 
@@ -270,7 +254,7 @@ Adopt **option 4 with schema `/2`**, in three small steps:
    per-leg printing in the preview, optional migration. Recorder still never
    computes. No firmware or `gait.hpp` change.
 2. **Step 2 (firmware):** per-leg `KNEE_OFFSET[4]` with `check_params.py` and
-   tests in one PR. Only needed if the measured knee values actually differ.
+   tests. The same defaults apply to every leg until measurements are available.
 3. **Step 3 (docs):** update the BRINGUP recording table and SESSION1 text to
    say what the recorded number is.
 
