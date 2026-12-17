@@ -132,6 +132,9 @@ jobs:
       - name: Test synthetic v2 calibration preview
         run: python3 tools/test_servo_calibration_v2_preview.py
 
+      - name: Test synthetic v2 calibration recorder
+        run: python3 tools/test_servo_calibration_v2_recorder.py
+
       - name: Test torque thermal log summary
         run: python3 tools/test_torque_thermal_log.py
 
