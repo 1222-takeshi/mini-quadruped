@@ -3,7 +3,11 @@
 
 Mirrors the command handling in software/firmware/quadruped_nano/quadruped_nano.ino
 so scripts that drive a session (send a command, read the reply) can be tested
-off-device. It models the serial protocol only: no servo, PWM, gait or IMU math.
+off-device. The mock models serial replies and command state. Set
+`track_gait_blend=True` and pass scheduled 32-bit times to `gait_tick(now_ms)`
+to exercise blend timing and queued parameters. Pass `commanded_angles` to
+supply a gait frame. The pose snapshot uses known command angles and `None`
+for neutral or gait angles the test has left unspecified.
 
 Covered: n, c, s <ch> <deg>, g, p, u <stride> <duty> <turn>, i, ?; lines ended by \\n
 or \\r, empty lines ignored, the 32-byte line buffer (31 chars kept, a truncated `u`
@@ -34,6 +38,7 @@ SERVO_USAGE = "usage: s <ch 0-7> <deg>"
 CMD_BUF = 32  # char cmdBuf[32] in the firmware: 31 chars + '\0'
 SERVO_COUNT = 8
 PCA_WRITE_FAILURE_MAX = 65535
+GAIT_BLEND_MS = 500  # BLEND_MS in the Nano sketch
 GAIT_DEFAULTS = (36.0, 0.5, 0.0)  # STRIDE, DUTY, TURN
 GAIT_RANGES = ((10.0, 60.0), (0.4, 0.75), (-0.6, 0.6))
 
@@ -94,11 +99,17 @@ class MockNano:
     """Serial-port stand-in with the subset of the pyserial API scripts use."""
 
     def __init__(self, imu_present=False, responsive=True, boot_banner=True,
-                 timeout=1.0, sleep=time.sleep, *, pca_fault=None):
+                 timeout=1.0, sleep=time.sleep, *, pca_fault=None, track_gait_blend=False):
         self.imu_present, self.responsive = imu_present, responsive
         self.timeout, self._sleep = timeout, sleep
         self.gait_running = self.posture_logging = False
         self.gait = list(GAIT_DEFAULTS)
+        self.blending = False
+        self.pending_gait = None
+        self.servo_cmd = [None] * SERVO_COUNT
+        self.blend_from_pose = None
+        self._track_gait_blend = track_gait_blend
+        self._blend_start_ms = None
         self.servo = {}  # ch -> last commanded deg (unclamped, as sent)
         self._buf, self._truncated, self._out = "", False, b""
         self.is_open = True
@@ -139,12 +150,38 @@ class MockNano:
     def close(self):
         self.is_open = False
 
-    def gait_tick(self):
-        """Simulate one scheduled gait update for PCA status reporting."""
-        if self.gait_running:
-            self._record_pca_writes()
+    def gait_tick(self, now_ms=None, *, commanded_angles=None):
+        """Record one gait tick, optionally supplying eight clamped command angles."""
+        if not self.gait_running:
+            return
+        if self._track_gait_blend:
+            frame = [None] * SERVO_COUNT if commanded_angles is None else list(commanded_angles)
+            if len(frame) != SERVO_COUNT:
+                raise ValueError("A gait frame needs one angle per servo")
+            self.servo_cmd = frame
+        self._record_pca_writes()
+        if now_ms is None or not self.blending:
+            return
+        if self._blend_start_ms is None:
+            self._blend_start_ms = now_ms
+        elif ((now_ms - self._blend_start_ms) & 0xFFFFFFFF) >= GAIT_BLEND_MS:
+            self.blending = self.pending_gait is not None
+            self.blend_from_pose = None
+            self._blend_start_ms = None
+            self._apply_pending_gait()
 
     # ----- firmware behaviour -----
+    def _apply_pending_gait(self):
+        if self.pending_gait is not None:
+            self.gait = self.pending_gait
+            self.pending_gait = None
+
+    def _stop_gait(self):
+        self.gait_running = self.blending = False
+        self.blend_from_pose = None
+        self._blend_start_ms = None
+        self._apply_pending_gait()
+
     def _record_pca_writes(self, channels=range(SERVO_COUNT)):
         self._pca_fault._record_writes(channels)
 
@@ -168,15 +205,23 @@ class MockNano:
     def _run(self, line):  # runCommand()
         cmd = line[0]
         if cmd == "n":
-            self.gait_running = False
+            self._stop_gait()
+            self.servo_cmd = [None] * SERVO_COUNT
             self._record_pca_writes()
             self._println("neutral")
         elif cmd == "c":
-            self.gait_running = False
+            self._stop_gait()
+            self.servo_cmd = [90.0] * SERVO_COUNT
             self._record_pca_writes()
             self._println("center")
         elif cmd == "g":
-            self.gait_running = not self.gait_running
+            if self.gait_running:
+                self._stop_gait()
+            else:
+                self.gait_running = True
+                self.blending = self._track_gait_blend
+                if self.blending:
+                    self.blend_from_pose = tuple(self.servo_cmd)
             self._println("gait on" if self.gait_running else "gait off")
         elif cmd == "s":
             self._set_servo(line[1:])
@@ -202,9 +247,10 @@ class MockNano:
         if deg is None or not 0 <= int(m.group(1)) < SERVO_COUNT or not _finite_as_float(deg):
             self._println(SERVO_USAGE)
             return
-        self.gait_running = False
+        self._stop_gait()
         ch = int(m.group(1))
         self.servo[ch] = deg
+        self.servo_cmd[ch] = max(0.0, min(180.0, deg))
         self._record_pca_writes((ch,))
         self._println("set")
 
@@ -220,7 +266,11 @@ class MockNano:
         if args.lstrip(" ") != "":
             self._println(GAIT_USAGE)
             return
-        self.gait = values
+        if self.blending:
+            self.pending_gait = values
+        else:
+            self.gait = values
+            self.blending = self.gait_running and self._track_gait_blend
         self._println("ok")
 
 

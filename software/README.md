@@ -25,13 +25,21 @@ Requires a C++17 compiler (g++) and make. No external dependencies.
 
 ```sh
 cd software
-make test          # builds tests/test_main and runs all checks
+make test          # runs C++ checks and the Nano gait trace
 make check-params  # verifies firmware constants match the C++ reference
 ```
 
 `make test` exits with code 0 when every check passes. Tolerances match the
 original numeric verification: foot travel per step <= 8 mm, servo change
 per step <= 12 deg, all servo commands within [0, 180] deg.
+
+The Nano gait trace runs the sketch with a simulated clock, serial input, and
+recorded PWM command values. It checks blend endpoints and intermediate frames,
+queued updates, stop and restart, manual commands, and clock rollover.
+The [serial mock](../tools/nano_serial_mock.py) can model queued updates and
+blend timing when constructed with `track_gait_blend=True` and driven with
+`gait_tick(now_ms)`. Tests can supply a frame with `commanded_angles` to
+exercise held-pose snapshots.
 
 ## Parameters
 
