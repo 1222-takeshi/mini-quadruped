@@ -25,3 +25,15 @@ python3 tools/check_large_sim_inputs.py path/to/copy.json
 
 The inputs support bounded desk feasibility. Concept approval, detailed
 design, part selection and purchase decisions are outside this scope.
+
+## Dynamics foundation
+
+[dynamics_params.json](dynamics_params.json) and [scenarios/](scenarios/)
+record URDF dynamics parameters and simulation scenarios for the small
+robot, each with status and provenance. Unmeasured values stay `null`. They
+define inputs only: the model is kinematics-only and there are no pass
+criteria. See [docs/DYNAMICS_SIMULATION.md](../docs/DYNAMICS_SIMULATION.md).
+
+```sh
+python3 tools/check_dynamics_inputs.py
+```

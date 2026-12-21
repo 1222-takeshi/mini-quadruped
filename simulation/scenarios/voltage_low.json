@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "name": "voltage_low",
+  "description": "Straight trot at a reduced placeholder supply voltage.",
+  "duration_s": 10.0,
+  "gait": {
+    "stride_mm": 36.0,
+    "step_height_mm": 14.0,
+    "duty": 0.5,
+    "steps_per_cycle": 40,
+    "direction": 1,
+    "turn": 0.0,
+    "cycle_period_s": 1.6
+  },
+  "surface": {
+    "friction_coefficient": 0.6,
+    "status": "placeholder"
+  },
+  "servo": {
+    "lag_time_constant_s": 0.0,
+    "status": "placeholder"
+  },
+  "supply": {
+    "voltage_v": 4.8,
+    "status": "placeholder"
+  },
+  "imu": {
+    "gyro_noise_rad_s": 0.0,
+    "accel_noise_m_s2": 0.0,
+    "status": "placeholder"
+  },
+  "notes": "Sweep-point placeholders for exercising a future simulator. Not measured; no pass criteria."
+}

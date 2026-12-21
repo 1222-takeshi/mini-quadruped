@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "scope": "Dynamics inputs for mini_quadruped.urdf. The model is kinematics-only today; none of these values has been validated against a simulator or the robot.",
+  "link_mass": {
+    "value": {"base_link": 0.2236, "leg_upper": 0.0184, "leg_lower": 0.005},
+    "unit": "kg",
+    "status": "estimate",
+    "provenance": "tools/make_urdf.py (midpoints of docs/FRAME_DESIGN.md#mass-and-torque-budget); leg_upper includes the knee servo, base_link includes the four hip servos, electronics and battery"
+  },
+  "link_inertia": {
+    "value": {"model": "uniform_box_about_link_center", "applies_to": ["base_link", "leg_upper", "leg_lower"]},
+    "unit": "kg m^2",
+    "status": "derived",
+    "provenance": "tools/make_urdf.py add_inertia(): box formula on the collision box dimensions; not from CAD mass properties or measurement"
+  },
+  "servo_effort_limit": {
+    "value": 0.177,
+    "unit": "N m",
+    "status": "assumption",
+    "provenance": "docs/FRAME_DESIGN.md#mg90s-model-for-cad (typical MG90S stall torque 1.8 kg-cm at 4.8 V); clone servos may differ"
+  },
+  "servo_velocity_limit": {
+    "value": 10.0,
+    "unit": "rad/s",
+    "status": "assumption",
+    "provenance": "tools/make_urdf.py VELOCITY, a nominal model limit with no datasheet or bench source"
+  },
+  "joint_damping": {"value": null, "unit": "N m s/rad", "status": "unmeasured", "provenance": "none yet; not written to the URDF"},
+  "joint_friction": {"value": null, "unit": "N m", "status": "unmeasured", "provenance": "none yet; not written to the URDF"},
+  "servo_lag_time_constant": {"value": null, "unit": "s", "status": "unmeasured", "provenance": "none yet; needs a bench step-response measurement"},
+  "foot_friction_coefficient": {"value": null, "unit": "1", "status": "unmeasured", "provenance": "none yet; depends on foot pad material and floor"},
+  "foot_restitution": {"value": null, "unit": "1", "status": "unmeasured", "provenance": "none yet"},
+  "foot_contact_stiffness": {"value": null, "unit": "N/m", "status": "unmeasured", "provenance": "none yet"},
+  "imu_noise_density": {"value": null, "unit": "mixed", "status": "unmeasured", "provenance": "none yet; the optional MPU-6050 (docs/POSTURE.md) has not been characterised"}
+}
