@@ -167,3 +167,9 @@ jobs:
 
       - name: Test record tool filesystem errors
         run: python3 tools/test_record_tool_errors.py
+
+      - name: Check dynamics parameters and scenarios
+        run: python3 tools/check_dynamics_inputs.py
+
+      - name: Test dynamics input validator
+        run: python3 tools/test_check_dynamics_inputs.py
