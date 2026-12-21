@@ -114,6 +114,9 @@ jobs:
       - name: Test Nano serial mock
         run: python3 tools/test_nano_serial_mock.py
 
+      - name: Test HILS log contract and replay
+        run: python3 tools/test_hils_log_replay.py
+
       - name: Test host PCA fault prototype
         run: python3 tools/test_pca_fault_mock.py
 

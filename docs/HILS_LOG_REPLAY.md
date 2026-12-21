@@ -1,0 +1,116 @@
+# HILS / Log-Replay Contract
+
+This document defines the versioned JSONL log format shared by the Nano serial
+mock, host tools, and a future simulator or hardware capture rig. It records a
+serial/simulator command exchange together with the observable state needed to
+replay it. Recording is observational: it does not change firmware behavior or
+any serial protocol reply.
+
+## Format
+
+A log is UTF-8 JSON Lines: one JSON object per line, with LF line endings, no
+comments, and no trailing text after an object. Blank lines, duplicate JSON
+keys, and `NaN`/`Infinity` constants are rejected. Every record carries the
+same schema identifier and version:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `schema` | yes | Constant string `"hils-log"`. |
+| `schema_version` | yes | Integer `1`. |
+| `seq` | yes | Zero-based record index; contiguous and increasing by one. |
+| `timestamp_ms` | yes | Non-negative finite timestamp in milliseconds; non-decreasing across the log. It is a log clock, not a playback delay. |
+| `source` | yes | Non-empty single-line producer name, for example `nano_serial_mock`, `synthetic`, `simulator`, or `hardware`. |
+| `command` | optional | Non-empty single-line command string, or `null` for a record without a command (boot or marker-only rows). Canonical writers include `command` on every row. |
+| `reply` | optional | String reply associated with the command, or `null`. Line terminators are not stored. |
+| `servo_cmd` | optional | Array of exactly 8 entries for PCA9685 channels 0-7. Each entry is a finite number in 0-180 degrees after clamping, or `null` when the pose is neutral/not specified. |
+| `pca9685` | optional | PCA9685 status snapshot object (below). |
+| `faults` | optional | Array of fault-injection marker objects (below). An empty array is allowed. |
+
+All records reject unknown fields. Optional fields may be omitted; replay only
+depends on `command`.
+
+### PCA9685 status
+
+`pca9685` has exactly three fields, matching the read-only `i` serial status:
+
+| Field | Meaning |
+|---|---|
+| `boot` | `"present"`, `"absent"`, or `"unknown"`. |
+| `write_failures` | Integer in 0-65535 (the firmware's saturating counter). |
+| `last_channel` | Integer in -1-7. It is `-1` when `write_failures` is 0 and a channel 0-7 when `write_failures` is positive. |
+
+### Fault-injection markers
+
+Each object in `faults` has a required `type` and only the optional fields
+listed for that type:
+
+| Marker | Optional fields | Meaning |
+|---|---|---|
+| `i2c_failure` | `channel` (integer 0-7) | An injected or observed PCA9685 I2C failure marker. |
+| `tick_delay` | `delay_ms` (positive finite number) | A recorded tick delay marker. |
+| `sensor_loss` | `sensor` (non-empty single-line string, e.g. `imu`) | A recorded sensor-loss marker. |
+
+Markers are metadata. Recording `i2c_failure`, `tick_delay`, or `sensor_loss`
+does not inject a fault into the Nano sketch or alter the mock's replies, and
+the replay tool does not simulate or apply them.
+
+## Replay
+
+`tools/hils_log_replay.py` validates the whole log first, then emits the
+non-null `command` values in log order, one line per command. It never sleeps
+on `timestamp_ms` and does not act on fault markers, so the same log always
+produces identical bytes. A command-less record contributes no output.
+
+```sh
+python3 tools/hils_log_replay.py simulation/logs/sample_basic.jsonl
+python3 tools/hils_log_replay.py simulation/logs/sample_faults.jsonl --check
+python3 tools/hils_log_replay.py simulation/logs/sample_basic.jsonl --output commands.txt
+```
+
+`--check` validates only and emits no commands. Pass `-` as the log path to
+read stdin. The exit code is 0 on success and 1 for an unreadable or invalid
+log. Replayed commands can be fed to `tools/nano_serial_mock.py` on stdin.
+
+The Python API in `tools/hils_log.py` exposes `load_log`, `parse_jsonl`,
+`validate_record`, `validate_log`, `replay_commands`, `replay_to_stream`, and
+`HilsLogWriter`. `HilsLogWriter` assigns `seq`, validates each record, and
+writes compact canonical JSONL.
+
+## Nano serial mock integration
+
+Pass a text stream (or an existing `HilsLogWriter`) as `hils_log` to
+`MockNano` to record the boot banner and every parsed command. The optional
+`clock` callable supplies deterministic millisecond timestamps; without it the
+writer uses a monotonic host clock.
+
+```python
+import io
+import sys
+sys.path.insert(0, "tools")
+from nano_serial_mock import MockNano
+from hils_log import parse_jsonl, replay_commands
+
+stream = io.StringIO()
+tick = iter(range(0, 1000, 10))
+nano = MockNano(hils_log=stream, clock=lambda: next(tick))
+nano.write(b"c\n")
+nano.log_fault("tick_delay", delay_ms=25)
+records = parse_jsonl(stream.getvalue())
+assert replay_commands(records) == ["c"]
+```
+
+`MockNano.log_fault(...)` appends a standalone marker record and leaves mock
+state and serial replies unchanged. The default `MockNano` behavior is
+unchanged when `hils_log` is not supplied.
+
+## Samples and tests
+
+`simulation/logs/sample_basic.jsonl` is a synthetic command session (help,
+neutral, servo, center, gait parameters, gait toggle, status query).
+`simulation/logs/sample_faults.jsonl` is a synthetic session covering all three
+fault markers plus a PCA9685 failure snapshot and absent IMU reply. Neither is
+a hardware measurement.
+
+`python3 tools/test_hils_log_replay.py` validates both samples, checks replay
+determinism and CLI behavior, exercises the mock's optional log recording, and
+verifies rejection of malformed logs. CI runs it with the other Python tests.
