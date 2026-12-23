@@ -676,6 +676,45 @@ class TestIndividualProfileV1(unittest.TestCase):
         self.assertIsNotNone(err)
         self.assertIn("missing", err)
 
+    def test_consistency_check_ignores_backslash_continued_if0_knee_offset(self) -> None:
+        cases = (
+            (
+                "if0_backslash_blank_line",
+                "#if 0 \\\n"
+                "\n"
+                "const float KNEE_OFFSET = -99.0;\n"
+                "#endif\n"
+                "const float KNEE_OFFSET = -25.0;",
+            ),
+            (
+                "if0_backslash_comment",
+                "#if 0 \\\n"
+                "/* disabled legacy offset */\n"
+                "const float KNEE_OFFSET = -99.0;\n"
+                "#endif\n"
+                "const float KNEE_OFFSET = -25.0;",
+            ),
+            (
+                "if_backslash_zero",
+                "#if \\\n"
+                "0\n"
+                "const float KNEE_OFFSET = -99.0;\n"
+                "#endif\n"
+                "const float KNEE_OFFSET = -25.0;",
+            ),
+        )
+        for label, decl in cases:
+            with self.subTest(case=label):
+                offsets, err = cp.parse_firmware_knee_offsets(decl)
+                self.assertIsNone(err, f"unexpected parse error for {label}: {err}")
+                self.assertEqual(offsets, [-25.0, -25.0, -25.0, -25.0])
+
+                results = self._run_consistency_with_modified_firmware(decl)
+                failures = [msg for ok, msg in results if not ok]
+                self.assertEqual(
+                    failures, [], f"unexpected consistency failures for {label}: {failures}"
+                )
+
     def test_consistency_check_ignores_string_literal_knee_offset_declarations(self) -> None:
         drift_cases = (
             (

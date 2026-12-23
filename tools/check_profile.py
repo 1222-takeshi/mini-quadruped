@@ -95,9 +95,15 @@ def _is_pp_zero_expr(expr: str) -> bool:
     return bool(_PP_ZERO_RE.match(s))
 
 
+def _join_backslash_continued_lines(text: str) -> str:
+    """Join backslash-continued physical lines into logical lines."""
+    return re.sub(r"\\[ \t]*\n", "", text)
+
+
 def strip_cpp_inactive_code(text: str) -> str:
     """Strip C/C++ comments, blank string/char literals, and remove #if 0 blocks."""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    spliced = _join_backslash_continued_lines(normalized)
 
     def _replace_lex(match: re.Match[str]) -> str:
         tok = match.group(0)
@@ -107,7 +113,7 @@ def strip_cpp_inactive_code(text: str) -> str:
         quote = "'" if tok.endswith("'") else '"'
         return (quote + quote) + ("\n" * newlines)
 
-    no_comments_or_strings = _CPP_LEX_RE.sub(_replace_lex, normalized)
+    no_comments_or_strings = _CPP_LEX_RE.sub(_replace_lex, spliced)
 
     # Stack entries are (parent_active, branch_active) for open preprocessor
     # conditional blocks so nested #if 0 / #ifdef / #else / #endif stay balanced.
