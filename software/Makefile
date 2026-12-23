@@ -6,7 +6,7 @@ LIB_OBJ := $(LIB_SRC:.cpp=.o)
 TEST_BIN := tests/test_main
 NANO_TRACE := build/nano_gait_trace
 
-.PHONY: all test clean check-params stability gait-plot sweep turn servo-command-rates urdf check-urdf
+.PHONY: all test clean check-params check-profile stability gait-plot sweep turn servo-command-rates urdf check-urdf
 
 all: $(TEST_BIN)
 
@@ -32,6 +32,9 @@ test: $(TEST_BIN) $(NANO_TRACE)
 
 check-params:
 	python3 check_params.py
+
+check-profile:
+	python3 ../tools/check_profile.py
 
 stability: tools/stability_check.cpp $(LIB_SRC)
 	$(CXX) $(CXXFLAGS) $^ -o tools/stability_check

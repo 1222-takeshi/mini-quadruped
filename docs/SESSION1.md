@@ -24,7 +24,7 @@ Verify parts and take measurements before printing CAD v1 or wiring power.
 - [ ] `[pm]` Record the servo count/pass-fail notes and Nano USB chip variant on Issue #38 (and install the matching USB driver on the host if needed).
 - [ ] `[user]` Inspect the PCA9685 board: confirm headers, V+ screw terminal, clean solder joints, and address pads `A0–A5` left open (default I2C address `0x40`).
 - [ ] `[user]` Take all physical measurements listed in the [Measurements on arrival checklist](FRAME_DESIGN.md#measurements-on-arrival-before-cad-v1) (servo body worst-case of 3 samples, flange, horn/spline, lead, 2S battery, PCA9685, Nano).
-- [ ] `[pm]` Log the measured values in [FRAME_DESIGN.md](FRAME_DESIGN.md#measurements-on-arrival-before-cad-v1) so CAD v1 can be regenerated and printed per [ASSEMBLY.md](ASSEMBLY.md) before Section 2.
+- [ ] `[pm]` Log the measured values in [FRAME_DESIGN.md](FRAME_DESIGN.md#measurements-on-arrival-before-cad-v1) and [`profile/mini_quadruped_profile.json`](../profile/mini_quadruped_profile.json) (see [INDIVIDUAL_PROFILE.md](INDIVIDUAL_PROFILE.md#how-session-1-measurements-fill-the-profile)) so CAD v1 can be regenerated and printed per [ASSEMBLY.md](ASSEMBLY.md) before Section 2.
 
 **Optional recorder:** `python3 tools/session1_recorder.py` walks through the checks and measurements above, writes `session1_record/measurements.json` (compatible with `cad/apply_measurements.py`) and a separate `session_notes.json`, and can be re-run to resume after an interruption. `--check` reports missing items without prompting. It only reads stdin and writes those files.
 
@@ -107,7 +107,7 @@ Repeat the following in session order for each leg — **FL** (hip ch 0, knee ch
 - [ ] `[user]` Fit the horn and link on the spline so the joint sits as close as possible to the reference neutral geometry (minimising software offset).
 - [ ] `[pm]` Send `n` to command the reference neutral pose, then test direction and travel with `s <ch> <deg>` across `+/-20 deg` around neutral.
 - [ ] `[user]` Measure angular error against the reference neutral pose and verify motion direction matches the model (hip forward/back, knee bending backward) with smooth, binding-free travel.
-- [ ] `[pm]` Record `dir` (`+1` or `-1` if reversed) and `offset` for that joint in the [BRINGUP.md Stage B recording table](BRINGUP.md#stage-b---per-servo-calibration-issue-4).
+- [ ] `[pm]` Record `dir` (`+1` or `-1` if reversed), `offset`, and safe angle range for that joint in the [BRINGUP.md Stage B recording table](BRINGUP.md#stage-b---per-servo-calibration-issue-4) and [`profile/mini_quadruped_profile.json`](../profile/mini_quadruped_profile.json) (see [INDIVIDUAL_PROFILE.md](INDIVIDUAL_PROFILE.md#how-session-1-measurements-fill-the-profile)).
 - [ ] `[pm]` After all 4 legs are measured, enter the final values in **both** [`software/gait.hpp`](../software/gait.hpp) (`GaitConfig`) and [`software/firmware/quadruped_nano/quadruped_nano.ino`](../software/firmware/quadruped_nano/quadruped_nano.ino) in FL, FR, RL, RR order. Run `make -C software test check-params`, re-compile, and re-flash the Nano.
 - [ ] `[pm]` Send `n` over serial after re-flashing.
 - [ ] `[user]` Verify all four legs now match the reference neutral pose (`x = 0`, `z = 95 mm`, hip `-33.5 deg`, knee `+60.8 deg`) with no binding or continuous buzz.
@@ -137,7 +137,7 @@ Static standing check with all legs attached and calibrated (end of Session 1; w
   - No continuous servo buzz under load and no Nano resets.
   - Battery, UBEC, and servos stay cool to the touch; no leads pinched.
 - [ ] `[user]` Take top/side/front photos of the standing robot for the build record, then disconnect the 2S Li-Ion battery and USB cable.
-- [ ] `[pm]` Confirm end-of-session state (battery disconnected and stored safely) and post calibration tables, USB/bootloader notes, photos, and pass/fail results to Issues #2, #3, #4, and #38.
+- [ ] `[pm]` Confirm end-of-session state (battery disconnected and stored safely), validate the updated [`profile/mini_quadruped_profile.json`](../profile/mini_quadruped_profile.json) with `python3 tools/check_profile.py`, and post calibration tables, USB/bootloader notes, photos, and pass/fail results to Issues #2, #3, #4, and #38.
 
 **Stop conditions (Section 3):**
 - Smell, heat (battery, UBEC, or servo warm/hot to the touch) — immediately lift robot, disconnect battery, and record on the issue.
