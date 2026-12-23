@@ -15,6 +15,7 @@ import nano_serial_mock as mock  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPLAY = ROOT / "tools" / "hils_log_replay.py"
+MOCK_CLI = ROOT / "tools" / "nano_serial_mock.py"
 SAMPLES = ROOT / "simulation" / "logs"
 
 
@@ -157,10 +158,18 @@ class SchemaTest(unittest.TestCase):
         good = jsonl(base_record())
         self.assertEqual(hlog.parse_jsonl(good), [base_record()])
         self.assertEqual(hlog.parse_jsonl("\ufeff" + good), [base_record()])
+        line_sep = (
+            '{"schema":"hils-log","schema_version":1,"seq":0,"timestamp_ms":0,'
+            '"source":"test","command":"?","reply":"a\u2028b"}\n'
+        )
+        self.assertEqual(hlog.parse_jsonl(line_sep)[0]["reply"], "a\u2028b")
         bad = [
             "",
             "\n",
             good + "\n",
+            good.replace("\n", "\r\n"),
+            good.replace("\n", "\r"),
+            jsonl(base_record(seq=0), base_record(seq=1)).replace("\n", "\r"),
             "{}\n",
             "not json\n",
             "[]\n",
@@ -179,6 +188,14 @@ class SchemaTest(unittest.TestCase):
         with self.assertRaisesRegex(hlog.LogError, "duplicate JSON key 'seq'"):
             hlog.parse_jsonl('{"schema":"hils-log","schema_version":1,'
                              '"seq":0,"seq":1,"timestamp_ms":0,"source":"test"}\n')
+        with tempfile.TemporaryDirectory() as directory:
+            for name, raw in (("crlf.jsonl", good.replace("\n", "\r\n")),
+                              ("cr.jsonl", good.replace("\n", "\r"))):
+                path = Path(directory) / name
+                path.write_bytes(raw.encode("utf-8"))
+                with self.subTest(file=name), self.assertRaisesRegex(
+                        hlog.LogError, "CR line endings are not allowed"):
+                    hlog.load_log(path)
 
     def test_writer_emits_canonical_records_and_checks_order(self):
         stream = io.StringIO()
@@ -283,6 +300,59 @@ class MockIntegrationTest(unittest.TestCase):
         self.assertEqual([row["timestamp_ms"] for row in records], [100, 200])
         self.assertEqual(records[1]["source"], "custom")
 
+    def test_mock_logs_truncated_commands_as_firmware_buffer(self):
+        long_u_digits = "u" + "1" * 200
+        long_u_spaces = "u 20 0.6 0" + " " * 30
+        long_center = "c" + "x" * 40
+        commands = [long_u_digits, long_u_spaces, long_center]
+
+        baseline = mock.MockNano(timeout=0, boot_banner=False)
+        baseline_replies = []
+        for command in commands:
+            baseline.write((command + "\n").encode("latin-1"))
+            baseline_replies.append(baseline.readline())
+
+        stream = io.StringIO()
+        ticks = iter(range(0, 1000, 10))
+        logged = mock.MockNano(timeout=0, boot_banner=False, hils_log=stream,
+                               clock=lambda: next(ticks))
+        logged_replies = []
+        for command in commands:
+            logged.write((command + "\n").encode("latin-1"))
+            logged_replies.append(logged.readline())
+
+        self.assertEqual(logged_replies, baseline_replies)
+        self.assertEqual(logged.gait, list(mock.GAIT_DEFAULTS))
+        self.assertEqual(logged.servo_cmd, [90.0] * mock.SERVO_COUNT)
+
+        records = hlog.parse_jsonl(stream.getvalue())
+        self.assertEqual(len(records), 4)  # boot + 3 truncated commands
+        self.assertEqual(
+            [(row["command"], row.get("reply")) for row in records[1:]],
+            [
+                (long_u_digits[:mock.CMD_BUF - 1], mock.GAIT_USAGE),
+                (long_u_spaces[:mock.CMD_BUF - 1], mock.GAIT_USAGE),
+                (long_center[:mock.CMD_BUF - 1], "center"),
+            ],
+        )
+
+    def test_mock_unresponsive_omits_replies_for_boot_commands_and_truncated_u(self):
+        stream = io.StringIO()
+        ticks = iter(range(0, 1000, 10))
+        nano = mock.MockNano(timeout=0, responsive=False, boot_banner=True,
+                             hils_log=stream, clock=lambda: next(ticks))
+        self.assertEqual(nano.readline(), b"")
+        long_u = "u" + "1" * 200
+        for line in ("c", "i", long_u):
+            nano.write((line + "\n").encode("latin-1"))
+            self.assertEqual(nano.readline(), b"")
+
+        records = hlog.parse_jsonl(stream.getvalue())
+        self.assertEqual([row["command"] for row in records],
+                         [None, "c", "i", long_u[:mock.CMD_BUF - 1]])
+        for row in records:
+            self.assertNotIn("reply", row)
+
 
 class ReplayCliTest(unittest.TestCase):
     def run_cli(self, *args, input_text=None):
@@ -324,12 +394,74 @@ class ReplayCliTest(unittest.TestCase):
                 '{"schema":"hils-log","schema_version":1,"seq":0,'
                 '"timestamp_ms":0,"source":"test","command":"n",'
                 '"command":"c"}\n', encoding="utf-8")
-            for result in (self.run_cli(str(bad)),
-                           self.run_cli(str(Path(directory) / "missing.jsonl"))):
-                self.assertEqual(result.returncode, 1)
-                self.assertEqual(result.stdout, "")
-                self.assertTrue(result.stderr.startswith(("ERROR: ", str(bad))))
-                self.assertNotIn("Traceback", result.stderr)
+            missing = Path(directory) / "missing.jsonl"
+
+            bad_res = self.run_cli(str(bad))
+            self.assertEqual(bad_res.returncode, 1)
+            self.assertEqual(bad_res.stdout, "")
+            self.assertEqual(
+                bad_res.stderr,
+                f"ERROR: {bad}: line 1: duplicate JSON key 'command'\n",
+            )
+
+            missing_res = self.run_cli(str(missing))
+            self.assertEqual(missing_res.returncode, 1)
+            self.assertEqual(missing_res.stdout, "")
+            self.assertTrue(missing_res.stderr.startswith(f"ERROR: {missing}: "),
+                            missing_res.stderr)
+            self.assertNotIn("Traceback", missing_res.stderr)
+
+    def test_invalid_log_and_check_do_not_modify_output_file(self):
+        sample = SAMPLES / "sample_basic.jsonl"
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "out.txt"
+            out.write_text("precious", encoding="utf-8")
+            bad = Path(directory) / "bad.jsonl"
+            bad.write_text("not json\n", encoding="utf-8")
+            missing = Path(directory) / "missing.jsonl"
+
+            for args, expected_prefix in (
+                ((str(bad), "-o", str(out)), f"ERROR: {bad}: "),
+                ((str(missing), "-o", str(out)), f"ERROR: {missing}: "),
+            ):
+                with self.subTest(args=args):
+                    res = self.run_cli(*args)
+                    self.assertEqual(res.returncode, 1)
+                    self.assertEqual(res.stdout, "")
+                    self.assertTrue(res.stderr.startswith(expected_prefix), res.stderr)
+                    self.assertEqual(out.read_text(encoding="utf-8"), "precious")
+
+            crlf_stdin = self.run_cli("-", "-o", str(out),
+                                      input_text=jsonl(base_record()).replace("\n", "\r\n"))
+            self.assertEqual(crlf_stdin.returncode, 1)
+            self.assertEqual(crlf_stdin.stdout, "")
+            self.assertTrue(crlf_stdin.stderr.startswith("ERROR: -: "), crlf_stdin.stderr)
+            self.assertEqual(out.read_text(encoding="utf-8"), "precious")
+
+            checked = self.run_cli(str(sample), "--check", "-o", str(out))
+            self.assertEqual((checked.returncode, checked.stdout, checked.stderr), (0, "", ""))
+            self.assertEqual(out.read_text(encoding="utf-8"), "precious")
+
+            uncreated = Path(directory) / "not_created.txt"
+            checked_new = self.run_cli(str(sample), "--check", "-o", str(uncreated))
+            self.assertEqual((checked_new.returncode, checked_new.stdout, checked_new.stderr),
+                             (0, "", ""))
+            self.assertFalse(uncreated.exists())
+
+    def test_replayed_commands_pipe_into_nano_serial_mock_stdin(self):
+        sample = SAMPLES / "sample_basic.jsonl"
+        replayed = self.run_cli(str(sample))
+        self.assertEqual(replayed.returncode, 0, replayed.stderr)
+        mock_run = subprocess.run(
+            [sys.executable, str(MOCK_CLI)], cwd=ROOT, input=replayed.stdout,
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(mock_run.returncode, 0, mock_run.stderr)
+        self.assertEqual(mock_run.stderr, "")
+        expected_replies = [
+            row["reply"] for row in hlog.load_log(sample) if "reply" in row
+        ]
+        self.assertEqual(mock_run.stdout.splitlines(), expected_replies)
 
 
 if __name__ == "__main__":

@@ -28,8 +28,11 @@ usage line. The help line is the one in the firmware source.
 Optional `hils_log` records the boot banner and command exchange in the shared
 versioned JSONL contract (tools/hils_log.py): pass a text stream (wrapped in a
 HilsLogWriter with `clock` for synthetic timestamps) or an existing writer.
-Recording never changes replies. `log_fault(...)` adds a fault-injection marker
-record without changing mock behavior.
+Commands longer than the 31-character firmware buffer are logged as the
+truncated buffer (including rejected `u` lines), and `responsive=False` records
+commands without replies. Recording never changes replies. `log_fault(...)`
+adds a manual annotation marker record without coupling to `PcaFaultPrototype`
+or changing mock behavior.
 
 Usage: python3 tools/nano_serial_mock.py  (type commands, replies are printed)
 """
@@ -264,28 +267,29 @@ class MockNano:
         self._pca_fault._record_writes(channels)
 
     def _println(self, text):
+        if not self.responsive:
+            return
         if self._log_reply_parts is not None:
             self._log_reply_parts.append(text)
-        if self.responsive:
-            self._out += text.encode("latin-1") + b"\r\n"  # Serial.println ends with CR LF
+        self._out += text.encode("latin-1") + b"\r\n"  # Serial.println ends with CR LF
 
     def _feed(self, c):  # pollSerial()
         if c in "\r\n":
             if self._buf:
-                if self._truncated and self._buf[0] == "u":
-                    self._println(GAIT_USAGE)
-                else:
-                    self._run(self._buf)
+                self._run(self._buf, truncated=self._truncated)
             self._buf, self._truncated = "", False
         elif len(self._buf) < CMD_BUF - 1:
             self._buf += c
         else:
             self._truncated = True
 
-    def _run(self, line):  # runCommand()
+    def _run(self, line, *, truncated=False):  # runCommand()
         self._log_reply_parts = []
         try:
-            self._dispatch(line)
+            if truncated and line[0] == "u":
+                self._println(GAIT_USAGE)
+            else:
+                self._dispatch(line)
         finally:
             parts, self._log_reply_parts = self._log_reply_parts, None
             self._log_record(command=line, reply="\r\n".join(parts) if parts else None)

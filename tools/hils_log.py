@@ -173,6 +173,16 @@ def validate_record(record, where=None):
         _validate_faults(record["faults"], where)
 
 
+def _validate_sequence_step(record, expected_seq, previous_timestamp, where):
+    validate_record(record, where)
+    if record["seq"] != expected_seq:
+        _fail(where, f"seq must be {expected_seq}, got {record['seq']}")
+    timestamp = record["timestamp_ms"]
+    if previous_timestamp is not None and timestamp < previous_timestamp:
+        _fail(where, "timestamp_ms must be non-decreasing")
+    return timestamp
+
+
 def validate_log(records):
     """Validate a full log in order (continuous seq, non-decreasing timestamp)."""
     if not isinstance(records, (list, tuple)):
@@ -181,13 +191,9 @@ def validate_log(records):
         raise LogError("log has no records")
     previous_timestamp = None
     for index, record in enumerate(records):
-        where = f"record {index}"
-        validate_record(record, where)
-        if record["seq"] != index:
-            _fail(where, f"seq must be {index}, got {record['seq']}")
-        if previous_timestamp is not None and record["timestamp_ms"] < previous_timestamp:
-            _fail(where, "timestamp_ms must be non-decreasing")
-        previous_timestamp = record["timestamp_ms"]
+        previous_timestamp = _validate_sequence_step(
+            record, index, previous_timestamp, f"record {index}",
+        )
     return records
 
 
@@ -195,13 +201,16 @@ def parse_jsonl(text):
     """Parse and validate JSONL text into a list of records."""
     if text.startswith("\ufeff"):
         text = text[1:]
-    lines = text.splitlines()
-    if not lines:
+    if not text:
         raise LogError("log has no records")
+    if text.endswith("\n"):
+        text = text[:-1]
     records = []
     previous_timestamp = None
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(text.split("\n"), 1):
         where = f"line {number}"
+        if "\r" in line:
+            _fail(where, "CR line endings are not allowed; use LF only")
         if not line.strip():
             _fail(where, "empty line")
         try:
@@ -211,13 +220,9 @@ def parse_jsonl(text):
             _fail(where, f"invalid JSON: {exc.msg}")
         except LogError as exc:
             _fail(where, str(exc))
-        validate_record(record, where)
-        expected_seq = len(records)
-        if record["seq"] != expected_seq:
-            _fail(where, f"seq must be {expected_seq}, got {record['seq']}")
-        if previous_timestamp is not None and record["timestamp_ms"] < previous_timestamp:
-            _fail(where, "timestamp_ms must be non-decreasing")
-        previous_timestamp = record["timestamp_ms"]
+        previous_timestamp = _validate_sequence_step(
+            record, len(records), previous_timestamp, where,
+        )
         records.append(record)
     return records
 

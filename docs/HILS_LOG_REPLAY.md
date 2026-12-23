@@ -46,13 +46,15 @@ listed for that type:
 
 | Marker | Optional fields | Meaning |
 |---|---|---|
-| `i2c_failure` | `channel` (integer 0-7) | An injected or observed PCA9685 I2C failure marker. |
-| `tick_delay` | `delay_ms` (positive finite number) | A recorded tick delay marker. |
-| `sensor_loss` | `sensor` (non-empty single-line string, e.g. `imu`) | A recorded sensor-loss marker. |
+| `i2c_failure` | `channel` (integer 0-7) | Manual annotation for a PCA9685 I2C failure event. |
+| `tick_delay` | `delay_ms` (positive finite number) | Manual annotation for a tick delay event. |
+| `sensor_loss` | `sensor` (non-empty single-line string, e.g. `imu`) | Manual annotation for a sensor-loss event. |
 
-Markers are metadata. Recording `i2c_failure`, `tick_delay`, or `sensor_loss`
-does not inject a fault into the Nano sketch or alter the mock's replies, and
-the replay tool does not simulate or apply them.
+Markers are purely manual annotations. They are not emitted automatically by
+`PcaFaultPrototype` or tied to `pca9685` status fields. Recording
+`i2c_failure`, `tick_delay`, or `sensor_loss` does not inject a fault into the
+Nano sketch or alter the mock's state or replies, and the replay tool does not
+simulate or apply them.
 
 ## Replay
 
@@ -67,9 +69,11 @@ python3 tools/hils_log_replay.py simulation/logs/sample_faults.jsonl --check
 python3 tools/hils_log_replay.py simulation/logs/sample_basic.jsonl --output commands.txt
 ```
 
-`--check` validates only and emits no commands. Pass `-` as the log path to
-read stdin. The exit code is 0 on success and 1 for an unreadable or invalid
-log. Replayed commands can be fed to `tools/nano_serial_mock.py` on stdin.
+`--check` validates only, emits no commands, and does not create or modify any
+`--output` file. Pass `-` as the log path to read stdin. The exit code is 0 on
+success and 1 for an unreadable or invalid log (leaving any existing `--output`
+file untouched). Replayed commands can be piped to `tools/nano_serial_mock.py`
+on stdin.
 
 The Python API in `tools/hils_log.py` exposes `load_log`, `parse_jsonl`,
 `validate_record`, `validate_log`, `replay_commands`, `replay_to_stream`, and
@@ -99,9 +103,14 @@ records = parse_jsonl(stream.getvalue())
 assert replay_commands(records) == ["c"]
 ```
 
-`MockNano.log_fault(...)` appends a standalone marker record and leaves mock
-state and serial replies unchanged. The default `MockNano` behavior is
-unchanged when `hils_log` is not supplied.
+`MockNano.log_fault(...)` appends a standalone manual annotation record (not
+coupled to `PcaFaultPrototype`) and leaves mock state and serial replies
+unchanged. Lines longer than the firmware's 31-character command buffer
+(`cmdBuf[32]`) are logged as the truncated 31-character buffer that the
+firmware receives, including truncated `u` lines that receive the gait usage
+reply. When `responsive=False`, no serial replies are emitted and logged boot
+and command records omit `reply`. The default `MockNano` behavior is unchanged
+when `hils_log` is not supplied.
 
 ## Samples and tests
 
