@@ -195,6 +195,39 @@ values into the profile and FRAME_DESIGN.md per SESSION1.md Section 0.
 `tools/test_session1_arrival_plan.py` guards the key match and the rehearsal
 state.
 
+## Applying Captures to the Profile (`profile_apply_captures.py`)
+
+After a real-hardware run, write the physical measurements into
+`profile/mini_quadruped_profile.json`:
+
+```sh
+python3 tools/profile_apply_captures.py session1_arrival/missing_data.json --date 2026-01-31
+python3 tools/profile_apply_captures.py measurements.txt   # simple key=value lines
+python3 tools/profile_apply_captures.py captures.json --dry-run   # report only
+```
+
+Input is either the runner's `missing_data.json` (only `captured` items are
+used) or a `key=value` text file (`#` comments allowed; treated as
+operator-typed physical values). A key maps to `geometry.measured.<key>`, or
+is a full dotted profile path; keys with no matching slot (for example
+`pca9685_boot_status`) are ignored and listed.
+
+Each applied slot gets the value, `status: measured`, `provenance.source`
+`physical_action/operator_input`, a note naming the capture origin, and
+`recorded_at` (`--date`, default today). Safety rules:
+
+- An already-measured slot is refused unless `--force`.
+- Simulated or serial-sourced values (`dry_run_value`, `mock_serial`,
+  `real_serial`, `simulated: true`) are refused for physical slots.
+- Any refusal aborts the whole run. The result is checked with
+  `profile_loader.validate_profile`; on failure nothing is written. Writes go
+  to a temp file in the same directory and are renamed over the profile.
+
+The tool then prints the slots that remain `unmeasured` and the
+`export_cad_measurements` diff (before -> after), i.e. what
+`cad/apply_measurements.py` will now receive. Exit codes: 0 ok, 1 refused or
+invalid, 2 usage/IO error.
+
 ## Tests
 
 Run the session runner test suite (dry-run end-to-end, real-hardware refusal
@@ -204,4 +237,5 @@ validation):
 ```sh
 python3 tools/test_session_runner.py
 python3 tools/test_session1_arrival_plan.py
+python3 tools/test_profile_apply_captures.py
 ```

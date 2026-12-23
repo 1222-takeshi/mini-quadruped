@@ -185,3 +185,6 @@ jobs:
 
       - name: Test Session 1 arrival inspection plan
         run: python3 tools/test_session1_arrival_plan.py
+
+      - name: Test profile apply-captures tool
+        run: python3 tools/test_profile_apply_captures.py
