@@ -201,6 +201,168 @@ class ScenarioRunnerEffectsTest(unittest.TestCase):
             low_mu["metrics"]["estimated_slip_distance_total_mm"],
         )
 
+    def test_zero_friction_slip_splits_phase_boundaries_exactly(self):
+        # One full cycle of the default 36 mm gait with mu=0 and lag=0 must slip
+        # exactly 36 mm per leg (100% of stance travel), with no touchdown swing
+        # bleed-in and no dropped liftoff stance segment.
+        base = runner.load_scenarios(selected=["gait_straight"])[0]
+        one_cycle = copy.deepcopy(base)
+        one_cycle["duration_s"] = one_cycle["gait"]["cycle_period_s"]
+        one_cycle["surface"]["friction_coefficient"] = 0.0
+        res = runner.run_scenario(one_cycle, self.params, self.host)
+
+        for leg in runner.LEG_NAMES:
+            self.assertEqual(res["metrics"]["estimated_slip_distance_per_leg_mm"][leg], 36.0)
+            self.assertEqual(res["per_leg"][leg]["estimated_slip_mm"], 36.0)
+        self.assertEqual(res["metrics"]["estimated_slip_distance_per_leg_mean_mm"], 36.0)
+        self.assertEqual(res["metrics"]["estimated_slip_distance_total_mm"], 144.0)
+        self.assertEqual(res["metrics"]["slip_step_count"], 80)
+
+        # Half-cycle isolates both boundaries:
+        # - FL/RR run pure stance [0, 0.5] ending at liftoff -> exactly 36.0 mm.
+        # - FR/RL run pure swing [0.5, 1.0] ending at touchdown -> exactly 0.0 mm.
+        half_cycle = copy.deepcopy(one_cycle)
+        half_cycle["duration_s"] = one_cycle["gait"]["cycle_period_s"] / 2.0
+        half_res = runner.run_scenario(half_cycle, self.params, self.host)
+        self.assertEqual(half_res["metrics"]["estimated_slip_distance_per_leg_mm"]["FL"], 36.0)
+        self.assertEqual(half_res["metrics"]["estimated_slip_distance_per_leg_mm"]["RR"], 36.0)
+        self.assertEqual(half_res["metrics"]["estimated_slip_distance_per_leg_mm"]["FR"], 0.0)
+        self.assertEqual(half_res["metrics"]["estimated_slip_distance_per_leg_mm"]["RL"], 0.0)
+        self.assertEqual(half_res["metrics"]["estimated_slip_distance_total_mm"], 72.0)
+
+        # Interior phase-boundary splits (non-grid duty, odd steps_per_cycle,
+        # and double boundary crossing within one step) also total exactly 36 mm/leg.
+        for duty, spc in ((0.42, 40), (1.0 / 3.0, 40), (0.75, 40), (0.5, 25), (0.1, 4)):
+            with self.subTest(duty=duty, steps_per_cycle=spc):
+                sc = copy.deepcopy(one_cycle)
+                sc["gait"]["duty"] = duty
+                sc["gait"]["steps_per_cycle"] = spc
+                split_res = runner.run_scenario(sc, self.params, self.host)
+                for leg in runner.LEG_NAMES:
+                    self.assertEqual(
+                        split_res["metrics"]["estimated_slip_distance_per_leg_mm"][leg],
+                        36.0,
+                    )
+
+        # Turning scales per-side stance travel: left 18 mm, right 54 mm per cycle.
+        turn_cycle = copy.deepcopy(runner.load_scenarios(selected=["gait_turn_left"])[0])
+        turn_cycle["duration_s"] = turn_cycle["gait"]["cycle_period_s"]
+        turn_cycle["surface"]["friction_coefficient"] = 0.0
+        turn_res = runner.run_scenario(turn_cycle, self.params, self.host)
+        self.assertEqual(turn_res["metrics"]["estimated_slip_distance_per_leg_mm"]["FL"], 18.0)
+        self.assertEqual(turn_res["metrics"]["estimated_slip_distance_per_leg_mm"]["RL"], 18.0)
+        self.assertEqual(turn_res["metrics"]["estimated_slip_distance_per_leg_mm"]["FR"], 54.0)
+        self.assertEqual(turn_res["metrics"]["estimated_slip_distance_per_leg_mm"]["RR"], 54.0)
+
+    def test_repeated_cycle_duty_boundary_phase_stability(self):
+        base = runner.load_scenarios(selected=["gait_straight"])[0]
+        # Verify per-cycle indexing keeps duty-boundary samples identical across 10 cycles.
+        for duty, spc in ((0.3, 10), (0.4, 40), (0.6, 10), (0.7, 40)):
+            gait_cfg = copy.deepcopy(base["gait"])
+            gait_cfg["duty"] = duty
+            gait_cfg["steps_per_cycle"] = spc
+            with self.subTest(duty=duty, steps_per_cycle=spc):
+                cycle0 = [
+                    tuple(
+                        runner.foot_position(
+                            runner.cycle_phase(step, spc) + self.host.phase_offset[j],
+                            j,
+                            gait_cfg,
+                            self.host,
+                        )
+                        for j in range(4)
+                    )
+                    for step in range(spc)
+                ]
+                for cyc in range(1, 10):
+                    for step in range(spc):
+                        k = cyc * spc + step
+                        sample = tuple(
+                            runner.foot_position(
+                                runner.cycle_phase(k, spc) + self.host.phase_offset[j],
+                                j,
+                                gait_cfg,
+                                self.host,
+                            )
+                            for j in range(4)
+                        )
+                        self.assertEqual(sample, cycle0[step])
+
+        # End-to-end check: duty=0.3 with direction=-1 drifted in peak_static_torque_nm
+        # across cycles when phase used float wrapping (k / steps_per_cycle) % 1.0.
+        for spc in (10, 40):
+            with self.subTest(end_to_end_spc=spc):
+                sc1 = copy.deepcopy(base)
+                sc1["gait"]["duty"] = 0.3
+                sc1["gait"]["steps_per_cycle"] = spc
+                sc1["gait"]["direction"] = -1
+                sc1["surface"]["friction_coefficient"] = 0.0
+                sc1["duration_s"] = sc1["gait"]["cycle_period_s"]
+
+                sc5 = copy.deepcopy(sc1)
+                sc5["duration_s"] = sc1["gait"]["cycle_period_s"] * 5
+                sc10 = copy.deepcopy(sc1)
+                sc10["duration_s"] = sc1["gait"]["cycle_period_s"] * 10
+
+                res1 = runner.run_scenario(sc1, self.params, self.host)
+                res5 = runner.run_scenario(sc5, self.params, self.host)
+                res10 = runner.run_scenario(sc10, self.params, self.host)
+
+                self.assertEqual(
+                    res5["metrics"]["peak_static_torque_nm"],
+                    res1["metrics"]["peak_static_torque_nm"],
+                )
+                self.assertEqual(
+                    res10["metrics"]["peak_static_torque_nm"],
+                    res1["metrics"]["peak_static_torque_nm"],
+                )
+                self.assertEqual(res1["metrics"]["estimated_slip_distance_total_mm"], 144.0)
+                self.assertEqual(res5["metrics"]["estimated_slip_distance_total_mm"], 720.0)
+                self.assertEqual(res10["metrics"]["estimated_slip_distance_total_mm"], 1440.0)
+
+    def test_duration_shorter_than_one_dt_honours_floor_rule_with_zero_motion(self):
+        base = runner.load_scenarios(selected=["gait_straight"])[0]
+        dt_s = base["gait"]["cycle_period_s"] / base["gait"]["steps_per_cycle"]
+
+        for duration_s in (dt_s * 0.25, dt_s * 0.99):
+            with self.subTest(duration_s=duration_s):
+                sc = copy.deepcopy(base)
+                sc["duration_s"] = duration_s
+                sc["surface"]["friction_coefficient"] = 0.0
+                sc["servo"]["lag_time_constant_s"] = 0.05
+                sc["supply"]["voltage_v"] = 0.5
+                res = runner.run_scenario(sc, self.params, self.host)
+                m = res["metrics"]
+
+                self.assertEqual(res["scenario"]["sample_count"], 1)
+                self.assertEqual(m["max_commanded_servo_step_deg"], 0.0)
+                self.assertIsNone(m["max_commanded_servo_step_servo"])
+                self.assertEqual(m["max_actual_servo_step_deg"], 0.0)
+                self.assertIsNone(m["max_actual_servo_step_servo"])
+                self.assertEqual(m["max_commanded_servo_rate_deg_s"], 0.0)
+                self.assertEqual(m["max_actual_servo_rate_deg_s"], 0.0)
+                self.assertEqual(m["max_lag_error_deg"], 0.0)
+                self.assertIsNone(m["max_lag_error_servo"])
+                self.assertEqual(m["rms_lag_error_deg"], 0.0)
+                self.assertEqual(m["max_foot_tracking_error_mm"], 0.0)
+                self.assertEqual(m["rate_limited_step_count"], 0)
+                self.assertEqual(m["peak_velocity_utilization"], 0.0)
+                self.assertEqual(m["estimated_slip_distance_total_mm"], 0.0)
+                self.assertEqual(m["slip_step_count"], 0)
+                self.assertEqual(m["max_required_friction"], 0.0)
+
+                md = runner.format_scenario_markdown(res)
+                self.assertIn("(none)", md)
+
+        # Exactly one dt step produces 2 samples and non-zero motion.
+        one_step = copy.deepcopy(base)
+        one_step["duration_s"] = dt_s
+        one_step["surface"]["friction_coefficient"] = 0.0
+        one_step_res = runner.run_scenario(one_step, self.params, self.host)
+        self.assertEqual(one_step_res["scenario"]["sample_count"], 2)
+        self.assertGreater(one_step_res["metrics"]["max_commanded_servo_step_deg"], 0.0)
+        self.assertGreater(one_step_res["metrics"]["estimated_slip_distance_total_mm"], 0.0)
+
     def test_turn_left_scales_per_side_strides_and_increases_demand(self):
         base = self.summaries["gait_straight"]
         turn = self.summaries["gait_turn_left"]

@@ -224,11 +224,59 @@ def load_scenarios(scenarios_path=DEFAULT_SCENARIOS, selected=None):
     return [loaded[name] for name in ordered_names]
 
 
-def foot_position(phase, leg_index, gait_cfg, host):
-    """Compute hip-relative foot target (x_mm, z_mm, in_stance) matching software/gait.cpp."""
+def _wrap_unit(phase):
+    """Wrap phase into [0.0, 1.0)."""
     u = math.fmod(phase, 1.0)
     if u < 0.0:
         u += 1.0
+    if u >= 1.0:
+        u = 0.0
+    return u
+
+
+def cycle_phase(step_index, steps_per_cycle):
+    """Compute per-cycle base phase matching host indexing (i / steps_per_cycle)."""
+    return (step_index % steps_per_cycle) / steps_per_cycle
+
+
+def _phase_subintervals(u_start, dphase, duty):
+    """Split [u_start, u_start + dphase] at stance/swing boundaries (0 and duty mod 1).
+
+    Returns a list of (p_start, p_end, in_stance) tuples covering the full step interval.
+    """
+    p0 = u_start
+    p1 = u_start + dphase
+    tol = 1e-12 * dphase
+    cuts = [p0]
+    for boundary in (duty, 1.0, 1.0 + duty):
+        if p0 + tol < boundary < p1 - tol:
+            cuts.append(boundary)
+    cuts.append(p1)
+
+    subintervals = []
+    for a, b in zip(cuts, cuts[1:]):
+        mid = _wrap_unit(0.5 * (a + b))
+        subintervals.append((a, b, mid < duty))
+    return subintervals
+
+
+def _step_leg_servos(prev_leg_servo, cmd_leg_servo, dt_step, effective_lag_s, effective_vel_deg_s):
+    """Advance one leg's (hip, knee) actual servo angles over dt_step."""
+    alpha_sub = (1.0 - math.exp(-dt_step / effective_lag_s)) if effective_lag_s > 0.0 else 1.0
+    max_delta_sub = (effective_vel_deg_s * dt_step) if effective_vel_deg_s is not None else None
+    out = []
+    for s in range(2):
+        filtered = prev_leg_servo[s] + alpha_sub * (cmd_leg_servo[s] - prev_leg_servo[s])
+        delta = filtered - prev_leg_servo[s]
+        if max_delta_sub is not None and abs(delta) > max_delta_sub:
+            delta = math.copysign(max_delta_sub, delta)
+        out.append(prev_leg_servo[s] + delta)
+    return tuple(out)
+
+
+def foot_position(phase, leg_index, gait_cfg, host):
+    """Compute hip-relative foot target (x_mm, z_mm, in_stance) matching software/gait.cpp."""
+    u = _wrap_unit(phase)
 
     is_left = leg_index in (0, 2)
     stride = gait_cfg["stride_mm"] * ((1.0 - gait_cfg["turn"]) if is_left else (1.0 + gait_cfg["turn"]))
@@ -358,8 +406,13 @@ def _round(value, digits=6):
 def run_scenario(scenario, params, host):
     """Run one scenario through the kinematic-plus-effects approximation."""
     gait = scenario["gait"]
-    dt_s = gait["cycle_period_s"] / gait["steps_per_cycle"]
-    num_steps = max(1, int(math.floor(scenario["duration_s"] / dt_s + 1e-9)))
+    duration_s = float(scenario["duration_s"])
+    if not math.isfinite(duration_s) or duration_s <= 0.0:
+        raise ValueError(f"{scenario['name']}: duration_s must be a positive finite number")
+    steps_per_cycle = gait["steps_per_cycle"]
+    dt_s = gait["cycle_period_s"] / steps_per_cycle
+    dphase = 1.0 / steps_per_cycle
+    num_steps = int(math.floor(duration_s / dt_s + 1e-9))
     sample_count = num_steps + 1
 
     voltage_v = float(scenario["supply"]["voltage_v"])
@@ -414,6 +467,7 @@ def run_scenario(scenario, params, host):
     prev_cmd = None
     prev_actual = None
     prev_act_feet = None
+    prev_leg_phases = None
     prev_vx_m_s = [0.0] * 4
 
     rate_limited_steps = 0 if max_servo_delta_deg is not None else None
@@ -422,18 +476,21 @@ def run_scenario(scenario, params, host):
     peak_static_torque_nm = 0.0 if total_mass_kg is not None else None
 
     for k in range(sample_count):
-        base_phase = (k / gait["steps_per_cycle"]) % 1.0
+        base_phase = cycle_phase(k, steps_per_cycle)
         cmd_servo = []
         cmd_feet = []
         stances = []
+        leg_phases = []
 
         for j in range(4):
-            x_cmd, z_cmd, in_stance = foot_position(base_phase + host.phase_offset[j], j, gait, host)
+            leg_phase = _wrap_unit(base_phase + host.phase_offset[j])
+            x_cmd, z_cmd, in_stance = foot_position(leg_phase, j, gait, host)
             a1_rad, a2_rad = inverse_kinematics(x_cmd, z_cmd, host)
             hip_cmd, knee_cmd = to_servo_angles(j, math.degrees(a1_rad), math.degrees(a2_rad), host)
             cmd_servo.extend((hip_cmd, knee_cmd))
             cmd_feet.append((x_cmd, z_cmd))
             stances.append(in_stance)
+            leg_phases.append(leg_phase)
 
             leg_min_x[j] = min(leg_min_x[j], x_cmd)
             leg_max_x[j] = max(leg_max_x[j], x_cmd)
@@ -496,26 +553,68 @@ def run_scenario(scenario, params, host):
 
         if prev_act_feet is not None:
             for j in range(4):
-                dx_mm = act_feet[j][0] - prev_act_feet[j][0]
-                vx_m_s = (dx_mm / 1000.0) / dt_s
-                ax_m_s2 = (vx_m_s - prev_vx_m_s[j]) / dt_s
-                if stances[j]:
-                    z_act_mm = act_feet[j][1]
-                    if z_act_mm <= 0.0:
-                        raise ValueError(
-                            f"{scenario['name']}: non-positive stance foot z ({z_act_mm:.3f} mm)"
+                subintervals = _phase_subintervals(prev_leg_phases[j], dphase, gait["duty"])
+                leg_slipped = False
+                seg_start_foot = prev_act_feet[j]
+                seg_start_servo = (prev_actual[2 * j], prev_actual[2 * j + 1])
+
+                for idx_sub, (p_start, p_end, seg_in_stance) in enumerate(subintervals):
+                    dt_sub = ((p_end - p_start) / dphase) * dt_s
+                    if idx_sub == len(subintervals) - 1:
+                        seg_end_foot = act_feet[j]
+                        seg_end_servo = (actual_servo[2 * j], actual_servo[2 * j + 1])
+                    else:
+                        x_b, z_b, _ = foot_position(p_end, j, gait, host)
+                        a1_b, a2_b = inverse_kinematics(x_b, z_b, host)
+                        cmd_leg_b = to_servo_angles(
+                            j, math.degrees(a1_b), math.degrees(a2_b), host
                         )
-                    mu_required = abs(act_feet[j][0]) / z_act_mm + abs(ax_m_s2) / GRAVITY_M_S2
-                    max_required_friction = max(max_required_friction, mu_required)
-                    if mu_required > mu:
-                        slip_fraction = 1.0 - (mu / mu_required)
-                        leg_slip_mm[j] += slip_fraction * abs(dx_mm)
-                        slip_step_count += 1
-                prev_vx_m_s[j] = vx_m_s
+                        seg_end_servo = _step_leg_servos(
+                            seg_start_servo,
+                            cmd_leg_b,
+                            dt_sub,
+                            effective_lag_s,
+                            effective_vel_deg_s,
+                        )
+                        b1_deg, b2_deg = from_servo_angles(
+                            j, seg_end_servo[0], seg_end_servo[1], host
+                        )
+                        seg_end_foot = forward_kinematics(
+                            math.radians(b1_deg), math.radians(b2_deg), host
+                        )
+
+                    dx_mm = seg_end_foot[0] - seg_start_foot[0]
+                    vx_m_s = (dx_mm / 1000.0) / dt_sub
+                    ax_m_s2 = (vx_m_s - prev_vx_m_s[j]) / dt_s
+                    if seg_in_stance:
+                        z_act_mm = seg_end_foot[1]
+                        if z_act_mm <= 0.0:
+                            raise ValueError(
+                                f"{scenario['name']}: non-positive stance foot z ({z_act_mm:.3f} mm)"
+                            )
+                        mu_required = (
+                            abs(seg_end_foot[0]) / z_act_mm + abs(ax_m_s2) / GRAVITY_M_S2
+                        )
+                        max_required_friction = max(max_required_friction, mu_required)
+                        if mu == 0.0:
+                            if abs(dx_mm) > 0.0:
+                                leg_slip_mm[j] += abs(dx_mm)
+                                leg_slipped = True
+                        elif mu_required > mu:
+                            slip_fraction = 1.0 - (mu / mu_required)
+                            leg_slip_mm[j] += slip_fraction * abs(dx_mm)
+                            leg_slipped = True
+                    prev_vx_m_s[j] = vx_m_s
+                    seg_start_foot = seg_end_foot
+                    seg_start_servo = seg_end_servo
+
+                if leg_slipped:
+                    slip_step_count += 1
 
         prev_cmd = cmd_servo
         prev_actual = actual_servo
         prev_act_feet = act_feet
+        prev_leg_phases = leg_phases
 
     max_cmd_step_idx = max(range(8), key=lambda idx: servo_max_cmd_step[idx])
     max_act_step_idx = max(range(8), key=lambda idx: servo_max_act_step[idx])
@@ -523,6 +622,8 @@ def run_scenario(scenario, params, host):
 
     max_cmd_step_deg = servo_max_cmd_step[max_cmd_step_idx]
     max_act_step_deg = servo_max_act_step[max_act_step_idx]
+    max_cmd_step_servo = SERVO_NAMES[max_cmd_step_idx] if max_cmd_step_deg > 0.0 else None
+    max_act_step_servo = SERVO_NAMES[max_act_step_idx] if max_act_step_deg > 0.0 else None
     max_cmd_rate_deg_s = max_cmd_step_deg / dt_s
     max_act_rate_deg_s = max_act_step_deg / dt_s
     max_lag_err_deg = servo_max_lag_err[max_lag_idx]
@@ -602,9 +703,9 @@ def run_scenario(scenario, params, host):
         },
         "metrics": {
             "max_commanded_servo_step_deg": _round(max_cmd_step_deg, 4),
-            "max_commanded_servo_step_servo": SERVO_NAMES[max_cmd_step_idx],
+            "max_commanded_servo_step_servo": max_cmd_step_servo,
             "max_actual_servo_step_deg": _round(max_act_step_deg, 4),
-            "max_actual_servo_step_servo": SERVO_NAMES[max_act_step_idx],
+            "max_actual_servo_step_servo": max_act_step_servo,
             "max_commanded_servo_rate_deg_s": _round(max_cmd_rate_deg_s, 3),
             "max_actual_servo_rate_deg_s": _round(max_act_rate_deg_s, 3),
             "max_lag_error_deg": _round(max_lag_err_deg, 4),
@@ -696,8 +797,8 @@ def format_scenario_markdown(summary):
         "",
         "| Metric | Value |",
         "|---|---|",
-        f"| Max commanded servo step | {m['max_commanded_servo_step_deg']:.4f} deg ({m['max_commanded_servo_step_servo']}) |",
-        f"| Max actual servo step | {m['max_actual_servo_step_deg']:.4f} deg ({m['max_actual_servo_step_servo']}) |",
+        f"| Max commanded servo step | {m['max_commanded_servo_step_deg']:.4f} deg ({m['max_commanded_servo_step_servo'] or 'none'}) |",
+        f"| Max actual servo step | {m['max_actual_servo_step_deg']:.4f} deg ({m['max_actual_servo_step_servo'] or 'none'}) |",
         f"| Max commanded servo rate | {m['max_commanded_servo_rate_deg_s']:.3f} deg/s |",
         f"| Max actual servo rate | {m['max_actual_servo_rate_deg_s']:.3f} deg/s |",
         f"| Max lag error | {m['max_lag_error_deg']:.4f} deg ({m['max_lag_error_servo'] or 'none'}) |",
