@@ -179,3 +179,6 @@ jobs:
 
       - name: Test dynamics scenario runner
         run: python3 tools/test_dynamics_scenario_runner.py
+
+      - name: Test session runner dry-run foundation
+        run: python3 tools/test_session_runner.py

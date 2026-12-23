@@ -1,0 +1,140 @@
+{
+  "schema": "session-plan",
+  "schema_version": 1,
+  "name": "session1_bench_dryrun",
+  "description": "Sample Session 1 unloaded bench session plan: preflight validation, power/safety pause, Nano serial checks with expected replies, and post-motion physical confirmation.",
+  "serial": {
+    "baud_rate": 9600,
+    "timeout_s": 1.0,
+    "read_boot_banner": true,
+    "boot_banner_pattern": "^cmds: n=neutral, c=center90,"
+  },
+  "required_fields": [
+    {
+      "key": "pca9685_boot_status",
+      "description": "PCA9685 startup probe result reported by `i` before motion.",
+      "source": "serial_capture"
+    },
+    {
+      "key": "pca9685_write_failures_after",
+      "description": "PCA9685 write_failures counter reported by `i` after channel 0 sweep.",
+      "source": "serial_capture"
+    },
+    {
+      "key": "imu_status",
+      "description": "Optional MPU-6050 status reported by `p`.",
+      "source": "serial_capture"
+    },
+    {
+      "key": "ubec_rail_voltage_v",
+      "description": "Measured UBEC V+ servo rail voltage (V) before commanding motion.",
+      "source": "physical_action"
+    },
+    {
+      "key": "servo_sweep_visual_ok",
+      "description": "Human visual and thermal confirmation that channel 0 moved cleanly across 0/90/180 deg without jitter or Nano reset.",
+      "source": "physical_action"
+    }
+  ],
+  "stages": [
+    {
+      "id": "preflight",
+      "type": "preflight",
+      "title": "Pre-session artifact validation",
+      "checks": [
+        "profile_validity",
+        "dynamics_inputs_validity",
+        "firmware_compile_size_record"
+      ]
+    },
+    {
+      "id": "bench_safety_setup",
+      "type": "physical_pause",
+      "title": "Bench power and unloading safety check",
+      "instruction": "Place the robot unloaded on the bench stand, verify common ground between Nano and UBEC/PCA9685, verify servos are powered from UBEC V+ (5-6 V) and never from Nano 5 V, and measure V+ with a multimeter.",
+      "safety_confirmation": "Confirm the robot is unloaded, wiring matches docs/BRINGUP.md, and it is safe to power logic and servo rails.",
+      "captures": [
+        {
+          "key": "ubec_rail_voltage_v",
+          "prompt": "Measured UBEC V+ voltage in volts (leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "serial_bringup_checks",
+      "type": "serial_commands",
+      "title": "Nano serial command and PCA9685 status checks",
+      "steps": [
+        {
+          "id": "help_banner",
+          "command": "?",
+          "expected_pattern": "^cmds: n=neutral, c=center90,",
+          "description": "Verify Nano firmware command help reply."
+        },
+        {
+          "id": "pca_status_before",
+          "command": "i",
+          "expected_pattern": "^pca9685 boot=(?P<pca9685_boot_status>present|absent) write_failures=(?P<pca9685_write_failures_before>[0-9]+) last_channel=(?P<pca9685_last_channel_before>-1|[0-7])$",
+          "description": "Read latched PCA9685 status before commanding servo motion."
+        },
+        {
+          "id": "center_all",
+          "command": "c",
+          "expected_pattern": "^center$",
+          "description": "Command all 8 channels to 90 deg center."
+        },
+        {
+          "id": "servo_ch0_0",
+          "command": "s 0 0",
+          "expected_pattern": "^set$",
+          "description": "Move channel 0 to 0 deg."
+        },
+        {
+          "id": "servo_ch0_90",
+          "command": "s 0 90",
+          "expected_pattern": "^set$",
+          "description": "Move channel 0 to 90 deg."
+        },
+        {
+          "id": "servo_ch0_180",
+          "command": "s 0 180",
+          "expected_pattern": "^set$",
+          "description": "Move channel 0 to 180 deg."
+        },
+        {
+          "id": "neutral_pose",
+          "command": "n",
+          "expected_pattern": "^neutral$",
+          "description": "Return all channels to neutral pose."
+        },
+        {
+          "id": "imu_probe",
+          "command": "p",
+          "expected_pattern": "^(?P<imu_status>no imu|log on|log off)$",
+          "description": "Check optional IMU logging toggle or absence reply."
+        },
+        {
+          "id": "pca_status_after",
+          "command": "i",
+          "expected_pattern": "^pca9685 boot=(present|absent) write_failures=(?P<pca9685_write_failures_after>[0-9]+) last_channel=(-1|[0-7])$",
+          "description": "Read latched PCA9685 status after motion."
+        }
+      ]
+    },
+    {
+      "id": "post_motion_inspection",
+      "type": "physical_pause",
+      "title": "Physical motion and thermal inspection",
+      "instruction": "Inspect channel 0 horn travel (0/90/180 deg and return to neutral), check servo and UBEC temperatures by touch, and confirm no Nano reset occurred.",
+      "safety_confirmation": "Confirm it is safe to end the session and disconnect servo power.",
+      "captures": [
+        {
+          "key": "servo_sweep_visual_ok",
+          "prompt": "Channel 0 sweep and thermal check OK (yes/no, leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    }
+  ]
+}

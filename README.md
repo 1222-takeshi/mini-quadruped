@@ -29,6 +29,10 @@ hexapod robot from the author's graduate research.
   profile v1 (measured geometry, per-leg servo calibration, mass, power,
   and board inventory with provenance; validated by `tools/check_profile.py`,
   documented in `docs/INDIVIDUAL_PROFILE.md`).
+- `tools/session_runner.py` - one-command session runner (R5) for dry-run
+  rehearsal against `tools/nano_serial_mock.py` + `tools/hils_log.py` and
+  guarded real serial sessions (sample plan: `session_plans/sample_session1.json`,
+  operator flow: `docs/SESSION_RUNNER.md`).
 - `docs/PLAN.md` - design plan. `ROADMAP.md` - development roadmap.
 - `CONTRIBUTING.md` - development process (roadmap -> issues -> TDD ->
   small PRs -> review -> merge).

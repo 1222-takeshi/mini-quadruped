@@ -24,3 +24,4 @@ tools/stability_check
 !cad/fusion360/exports/*.stl
 session1_record/
 calibration_record/
+session_output/
