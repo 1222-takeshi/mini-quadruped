@@ -324,7 +324,7 @@ class ScenarioRunnerEffectsTest(unittest.TestCase):
         base = runner.load_scenarios(selected=["gait_straight"])[0]
         dt_s = base["gait"]["cycle_period_s"] / base["gait"]["steps_per_cycle"]
 
-        for duration_s in (dt_s * 0.25, dt_s * 0.99):
+        for duration_s in (dt_s * 0.25, dt_s * 0.99, math.nextafter(dt_s, 0.0)):
             with self.subTest(duration_s=duration_s):
                 sc = copy.deepcopy(base)
                 sc["duration_s"] = duration_s

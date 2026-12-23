@@ -412,7 +412,10 @@ def run_scenario(scenario, params, host):
     steps_per_cycle = gait["steps_per_cycle"]
     dt_s = gait["cycle_period_s"] / steps_per_cycle
     dphase = 1.0 / steps_per_cycle
-    num_steps = int(math.floor(duration_s / dt_s + 1e-9))
+    if duration_s < dt_s:
+        num_steps = 0
+    else:
+        num_steps = int(math.floor(duration_s / dt_s + 1e-9))
     sample_count = num_steps + 1
 
     voltage_v = float(scenario["supply"]["voltage_v"])
