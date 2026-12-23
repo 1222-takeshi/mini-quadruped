@@ -67,3 +67,19 @@ masses and inertias against the records (positive, triangle inequality, total
 within the 300-360 g budget), that unmeasured dynamics are absent from the
 URDF, scenario ranges, and that the samples cover turn, friction, servo lag,
 voltage and IMU noise. CI runs both commands.
+
+## Scenario runner (R4)
+
+`tools/dynamics_scenario_runner.py` builds a deterministic
+**kinematic-plus-effects approximation (NOT a physics engine)** on top of
+`simulation/dynamics_params.json`, `simulation/scenarios/`, and the host gait
+model in `software/leg_ik.hpp` / `software/gait.hpp`. It applies each
+scenario's first-order servo lag, supply voltage scaling, and friction-limited
+foot slip approximation while keeping unmeasured parameters as `null` with
+explicit `not modelled` notes and no pass criteria. See
+[docs/DYNAMICS_SCENARIO_RUNNER.md](DYNAMICS_SCENARIO_RUNNER.md).
+
+```sh
+python3 tools/dynamics_scenario_runner.py
+python3 tools/test_dynamics_scenario_runner.py
+```

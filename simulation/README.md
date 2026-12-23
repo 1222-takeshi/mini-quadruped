@@ -37,3 +37,10 @@ criteria. See [docs/DYNAMICS_SIMULATION.md](../docs/DYNAMICS_SIMULATION.md).
 ```sh
 python3 tools/check_dynamics_inputs.py
 ```
+
+For the deterministic kinematic-plus-effects scenario runner (not a physics
+engine), see [docs/DYNAMICS_SCENARIO_RUNNER.md](../docs/DYNAMICS_SCENARIO_RUNNER.md):
+
+```sh
+python3 tools/dynamics_scenario_runner.py
+```
