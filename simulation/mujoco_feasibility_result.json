@@ -1,0 +1,52 @@
+{
+  "mujoco_version": "4.2.0",
+  "gait_params": {
+    "steps_per_cycle": 40,
+    "hip_height_mm": 95.0,
+    "stride_mm": 36.0,
+    "duty": 0.5,
+    "knee_offset_deg": -25.0
+  },
+  "cycle_s": 1.6,
+  "cycles": 5,
+  "settle_s": 0.5,
+  "loads": true,
+  "timestep_s": 0.0005,
+  "nbody": 10,
+  "nu": 8,
+  "total_mass_kg": 0.31720000000000004,
+  "fk_max_error_mm_row0": 1.4210854715202004e-14,
+  "targets_outside_joint_range": true,
+  "steps_requested": 17000,
+  "steps_completed": 17000,
+  "step_error": null,
+  "nan_or_inf_state": false,
+  "foot_contact_count_mean": 0.005294117647058823,
+  "foot_contact_count_min": 0,
+  "foot_contact_count_max": 4,
+  "foot_contact_fraction_per_leg": {
+    "FL": 0.0017058823529411764,
+    "FR": 0.001,
+    "RL": 0.0009411764705882353,
+    "RR": 0.0016470588235294118
+  },
+  "non_foot_floor_contact_steps": 23916,
+  "position_at_gait_start_m": [
+    -0.003255117451130877,
+    -0.00013766972046737414,
+    0.09672300295295662
+  ],
+  "position_at_end_m": [
+    -0.0787389036566377,
+    -0.16086626132817386,
+    0.050073249040564254
+  ],
+  "displacement_xy_m": [
+    -0.07548378620550683,
+    -0.16072859160770647
+  ],
+  "final_base_height_m": 0.050073249040564254,
+  "final_tilt_deg": 179.82694478279092,
+  "max_joint_tracking_error_rad": 0.24703269733041244,
+  "fraction_steps_with_saturated_actuator": 0.9397058823529412
+}

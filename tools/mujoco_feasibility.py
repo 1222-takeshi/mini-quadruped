@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Run the host trot trajectories on the MJCF model in MuJoCo and record numbers.
+
+From the repository root (needs the `mujoco` and `numpy` packages and g++):
+    python3 tools/make_mjcf.py
+    python3 tools/mujoco_feasibility.py
+
+Writes simulation/mujoco_feasibility_result.json. It records what happened; it
+defines no pass/fail criterion and makes no claim that the gait works.
+"""
+
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+RESULT = ROOT / "simulation" / "mujoco_feasibility_result.json"
+MJCF = ROOT / "simulation" / "mini_quadruped.xml"
+
+CYCLE_S = 1.6          # CYCLE_MS in software/firmware/quadruped_nano
+SETTLE_S = 0.5
+CYCLES = 5
+HIP_ZERO, KNEE_ZERO = 90.0, 65.0   # servo degrees at joint angle 0 (make_urdf.py)
+LEGS = ["FL", "FR", "RL", "RR"]
+
+PROBE = r"""
+#include <cstdio>
+#include "gait.hpp"
+int main() {
+    const quadruped::GaitConfig cfg;   // hip 95, stride 36, duty 0.5, knee -25
+    const auto cycle = quadruped::generate_cycle(cfg);
+    const auto feet = quadruped::generate_foot_positions(cfg);
+    std::printf("%d %.17g %.17g %.17g %.17g\n", cfg.steps_per_cycle, cfg.hip_height,
+                cfg.stride, cfg.duty, cfg.knee_offset[0]);
+    for (size_t i = 0; i < cycle.size(); ++i) {
+        for (double v : cycle[i]) std::printf("%.17g ", v);
+        for (const auto& f : feet[i]) std::printf("%.17g %.17g ", f.first, f.second);
+        std::printf("\n");
+    }
+}
+"""
+
+
+def host_trajectory():
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "probe.cpp"
+        exe = Path(tmp) / "probe"
+        src.write_text(PROBE)
+        sw = ROOT / "software"
+        subprocess.run(["g++", "-std=c++17", f"-I{sw}", str(src), str(sw / "gait.cpp"),
+                        str(sw / "leg_ik.cpp"), "-o", str(exe)], check=True)
+        lines = subprocess.run([str(exe)], check=True, capture_output=True,
+                               text=True).stdout.splitlines()
+    head = lines[0].split()
+    params = {"steps_per_cycle": int(head[0]), "hip_height_mm": float(head[1]),
+              "stride_mm": float(head[2]), "duty": float(head[3]),
+              "knee_offset_deg": float(head[4])}
+    rows = [[float(v) for v in line.split()] for line in lines[1:]]
+    return params, rows
+
+
+def main():
+    import numpy as np
+    import mujoco
+
+    params, rows = host_trajectory()
+    servo = np.array([r[:8] for r in rows])
+    feet_mm = np.array([r[8:16] for r in rows]).reshape(len(rows), 4, 2)
+    zeros = np.array([HIP_ZERO, KNEE_ZERO] * 4)
+    targets = np.radians(servo - zeros)          # joint angle targets [rad]
+    n = len(targets)
+
+    result = {"mujoco_version": mujoco.__version__, "gait_params": params,
+              "cycle_s": CYCLE_S, "cycles": CYCLES, "settle_s": SETTLE_S}
+    try:
+        model = mujoco.MjModel.from_xml_path(str(MJCF))
+        data = mujoco.MjData(model)
+    except Exception as exc:  # record, do not hide
+        result.update(loads=False, error=repr(exc))
+        RESULT.write_text(json.dumps(result, indent=2) + "\n")
+        print("model failed to load:", exc)
+        return 1
+    result.update(loads=True, timestep_s=model.opt.timestep, nbody=int(model.nbody),
+                  nu=int(model.nu), total_mass_kg=float(model.body_mass.sum()))
+
+    def ctrl_at(t):
+        u = (t / CYCLE_S) % 1.0 * n
+        i0 = int(u) % n
+        f = u - int(u)
+        return targets[i0] * (1 - f) + targets[(i0 + 1) % n] * f
+
+    # Kinematic cross-check at row 0: MuJoCo foot tips vs C++ foot_position,
+    # in each leg's hip frame (x forward, z downward).
+    jadr = [model.joint(f"{l}_{j}").qposadr[0] for l in LEGS for j in ("hip", "knee")]
+    data.qpos[jadr] = targets[0]
+    mujoco.mj_forward(model, data)
+    errs = []
+    for k, leg in enumerate(LEGS):
+        hip = data.body(f"{leg}_upper").xpos
+        tip = data.site(f"{leg}_tip").xpos
+        errs.append(max(abs((tip[0] - hip[0]) * 1000 - feet_mm[0, k, 0]),
+                        abs(-(tip[2] - hip[2]) * 1000 - feet_mm[0, k, 1])))
+    result["fk_max_error_mm_row0"] = float(max(errs))
+    limits = model.jnt_range[[model.joint(f"{l}_{j}").id for l in LEGS
+                              for j in ("hip", "knee")]]
+    result["targets_outside_joint_range"] = bool(
+        ((targets < limits[:, 0] - 1e-9) | (targets > limits[:, 1] + 1e-9)).any())
+
+    mujoco.mj_resetData(model, data)
+    data.qpos[jadr] = targets[0]
+    data.qpos[2] = 0.095
+    data.ctrl[:] = targets[0]
+    mujoco.mj_forward(model, data)
+
+    foot_geom = [model.geom(f"{l}_foot").id for l in LEGS]
+    floor = model.geom("floor").id
+    steps = int(round((SETTLE_S + CYCLES * CYCLE_S) / model.opt.timestep))
+    settle_steps = int(round(SETTLE_S / model.opt.timestep))
+    foot_counts, non_foot_contacts, sat = [], 0, 0
+    per_foot_steps = np.zeros(4)
+    start = None
+    max_err = 0.0
+    nan_seen = False
+    error = None
+    done = 0
+    try:
+        for s in range(steps):
+            t = s * model.opt.timestep
+            data.ctrl[:] = ctrl_at(max(0.0, t - SETTLE_S)) if s >= settle_steps \
+                else targets[0]
+            mujoco.mj_step(model, data)
+            done += 1
+            if not np.isfinite(data.qpos).all():
+                nan_seen = True
+                break
+            if s == settle_steps:
+                start = data.qpos[:3].copy()
+            touching = set()
+            for c in data.contact[:data.ncon]:
+                pair = {c.geom1, c.geom2}
+                if floor in pair:
+                    other = (pair - {floor}).pop()
+                    if other in foot_geom:
+                        touching.add(foot_geom.index(other))
+                    else:
+                        non_foot_contacts += 1
+            foot_counts.append(len(touching))
+            for k in touching:
+                per_foot_steps[k] += 1
+            max_err = max(max_err, float(np.abs(data.ctrl - data.qpos[jadr]).max()))
+            sat += int((np.abs(data.actuator_force) >= 0.177 - 1e-9).any())
+    except Exception as exc:
+        error = repr(exc)
+
+    res_steps = len(foot_counts)
+    counts = np.array(foot_counts) if foot_counts else np.zeros(1)
+    end = data.qpos[:3].copy()
+    quat = data.qpos[3:7]
+    rot = np.zeros(9)
+    mujoco.mju_quat2Mat(rot, quat)
+    body_z_axis_z = rot.reshape(3, 3)[2, 2]
+    result.update(
+        steps_requested=steps, steps_completed=done, step_error=error,
+        nan_or_inf_state=nan_seen,
+        foot_contact_count_mean=float(counts.mean()),
+        foot_contact_count_min=int(counts.min()), foot_contact_count_max=int(counts.max()),
+        foot_contact_fraction_per_leg=dict(zip(
+            LEGS, [float(v / max(res_steps, 1)) for v in per_foot_steps])),
+        non_foot_floor_contact_steps=int(non_foot_contacts),
+        position_at_gait_start_m=None if start is None else [float(v) for v in start],
+        position_at_end_m=[float(v) for v in end],
+        displacement_xy_m=None if start is None else [float(end[0] - start[0]),
+                                                      float(end[1] - start[1])],
+        final_base_height_m=float(end[2]),
+        final_tilt_deg=float(math.degrees(math.acos(max(-1.0, min(1.0, body_z_axis_z))))),
+        max_joint_tracking_error_rad=max_err,
+        fraction_steps_with_saturated_actuator=sat / max(res_steps, 1),
+    )
+    RESULT.write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

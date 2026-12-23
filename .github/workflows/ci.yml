@@ -45,6 +45,9 @@ jobs:
       - name: Test URDF generation reproducibility
         run: python3 tools/test_make_urdf.py
 
+      - name: Test MJCF generation (MuJoCo load skipped if not installed)
+        run: python3 tools/test_make_mjcf.py
+
       - name: Check large quadruped simulation inputs
         run: python3 tools/check_large_sim_inputs.py
 
