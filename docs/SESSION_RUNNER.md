@@ -1,0 +1,165 @@
+# One-Command Session Runner (R5)
+
+`tools/session_runner.py` executes a versioned session plan JSON end to end.
+In `--dry-run` mode it exercises the full flow offline against the Nano serial
+mock (`tools/nano_serial_mock.py`) and records a canonical HILS log
+(`tools/hils_log.py`). Real serial mode is implemented behind an explicit
+two-flag safety gate and has not been tested against hardware.
+
+## Operator Flow and Responsibility Split
+
+The runner is designed around a strict separation of duties so a bench session
+can be launched with one command and minimal manual transcription:
+
+| Actor | Responsibilities |
+|---|---|
+| **Session runner (`tools/session_runner.py`)** | Runs mandatory preflight checks, opens the mock or guarded serial transport, reads the boot banner, sends each serial command in plan order, matches replies against regex patterns, captures named fields, writes the HILS JSONL log, records a step-by-step transcript, builds the missing-data checklist, and generates the session summary. |
+| **Human operator** | **Only** performs physical bench actions (unloading the robot, checking wiring/common ground, powering rails, taking multimeter readings, observing motion/heat) and explicit safety confirmations (`yes` to proceed or anything else to abort). |
+
+```text
+  One command launched
+          │
+          ▼
+  1. Mode safety gate
+     ├── --dry-run  ────────────────────────────► MockNano (no hardware)
+     └── real mode  ── requires BOTH --port AND --i-understand-real-hardware
+                       (refuses with exit code 2 if either is missing)
+          │
+          ▼
+  2. Mandatory preflight checks (PASS / FAIL lines, never silently skipped)
+     • profile_validity             (tools/check_profile.py logic)
+     • dynamics_inputs_validity     (tools/check_dynamics_inputs.py logic)
+     • firmware_compile_size_record (quadruped_nano.ino + docs/BRINGUP.md)
+     └── Any FAIL halts immediately before serial stages
+          │
+          ▼
+  3. Ordered plan stages
+     • physical_pause  ──► Dry-run: auto-acknowledged (captures stay missing)
+                       ──► Real mode: human performs physical action, confirms
+                           safety, and enters optional bench observations
+     • serial_commands ──► Sends commands, checks regex reply patterns,
+                           extracts captures, logs every exchange to HILS JSONL
+          │
+          ▼
+  4. Artifacts written to output directory
+     • transcript.jsonl   (step-by-step execution record)
+     • hils_log.jsonl     (canonical HILS JSONL, replayable)
+     • missing_data.md / missing_data.json  (uncaptured plan-required fields)
+     • summary.md / summary.json            (preflight, counts, status)
+```
+
+## Dry-Run Usage (No Hardware)
+
+Run the sample Session 1 unloaded bench plan against the Nano serial mock:
+
+```sh
+python3 tools/session_runner.py session_plans/sample_session1.json --dry-run --output-dir session_output
+```
+
+What happens during `--dry-run`:
+
+1. **Preflight checks always run first** and emit explicit `PASS` or `FAIL`
+   lines for every mandatory check:
+   - `profile_validity`: runs the `tools/check_profile.py` schema, provenance,
+     and CAD/firmware/URDF consistency checks on
+     `profile/mini_quadruped_profile.json`.
+   - `dynamics_inputs_validity`: runs `tools/check_dynamics_inputs.py` against
+     `simulation/dynamics_params.json`, `mini_quadruped.urdf`, and
+     `simulation/scenarios/`.
+   - `firmware_compile_size_record`: verifies that the Nano compile-size record
+     (Flash and static SRAM bytes) is present in
+     `software/firmware/quadruped_nano/quadruped_nano.ino` and matches
+     [BRINGUP.md](BRINGUP.md#nano-compile-size).
+   - If any preflight check fails, all three checks are still reported (none is
+     silently skipped), remaining stages are marked `skipped`, no serial
+     transport is opened, and the runner exits with code `1`.
+2. **Physical-action pauses** are printed and recorded as
+   `dry_run_auto_acknowledged`. Physical measurements are **never invented** in
+   dry-run, so physical fields declared in `required_fields` intentionally
+   appear in the missing-data checklist (even if a plan sets a `dry_run_value`
+   placeholder, simulated values and serial captures are tracked by provenance
+   and never satisfy `physical_action` requirements).
+3. **Serial stages** run against `MockNano` (`tools/nano_serial_mock.py`) with
+   deterministic synthetic timestamps in `hils_log.jsonl`. Any reply mismatch
+   or timeout stops further serial commands immediately and exits with code `1`.
+4. **Outputs** written into `--output-dir` (default: `session_output`):
+   - `transcript.jsonl` — one JSON record per preflight check, physical pause,
+     boot banner check, and serial command step.
+   - `hils_log.jsonl` — canonical versioned HILS log (`schema: "hils-log"`,
+     `schema_version: 1`) verifiable with `tools/hils_log_replay.py`:
+     ```sh
+     python3 tools/hils_log_replay.py session_output/hils_log.jsonl --check
+     ```
+     Any prior `hils_log.jsonl` in `--output-dir` is removed at session start so
+     a failed or aborted rerun cannot leave a stale log behind.
+   - `missing_data.md` and `missing_data.json` — checklist of every
+     `required_fields` entry in the plan, separating missing fields (with
+     reason) from captured fields (with value, stage, and step).
+   - `summary.md` and `summary.json` — overall status, mode, preflight table,
+     step counts, captured values, and artifact filenames.
+
+Pass `--strict-required-fields` to exit with code `1` if any `required_fields`
+entry remains uncaptured at the end of a run.
+
+## Real Serial Mode Safety Gate
+
+Real serial execution is **refused by default**. Calling the runner without
+`--dry-run` fails immediately with exit code `2` (creating no output directory
+and touching no serial device) unless **both** full flags are explicitly
+supplied (long-option abbreviations are disabled):
+
+- `--port <device>` (for example `/dev/ttyUSB0`)
+- `--i-understand-real-hardware`
+
+Combining `--dry-run` with `--port` or `--i-understand-real-hardware` is also
+refused with exit code `2`.
+
+Before running against a real Nano on the bench (when hardware is ready):
+
+1. Follow all power, common-ground, and unloading safety rules in
+   [BRINGUP.md](BRINGUP.md#power-and-safety-rules-all-stages).
+2. Rehearse the exact plan in `--dry-run` first to verify preflight checks and
+   command reply patterns.
+3. Launch real mode with both flags:
+   ```sh
+   python3 tools/session_runner.py session_plans/sample_session1.json --port /dev/ttyUSB0 --i-understand-real-hardware --output-dir session_output
+   ```
+4. At each `physical_pause` stage, perform the listed physical check on the
+   bench, type `yes` only when safe (any other response aborts cleanly before
+   the next serial stage), and enter any requested physical measurement (or
+   leave blank to record it in the missing-data checklist).
+
+Real serial mode imports `pyserial` on demand; `--dry-run` uses the Python
+standard library only.
+
+## Session Plan JSON Structure
+
+See `session_plans/sample_session1.json` for a complete example (`schema:
+"session-plan"`, `schema_version: 1`):
+
+- `serial` — optional serial settings (`baud_rate`, `timeout_s`,
+  `read_boot_banner`, `boot_banner_pattern`).
+- `required_fields` — list of `{key, description, source}` entries tracked by
+  the missing-data checklist (`source` is one of `serial_capture`,
+  `physical_action`, `preflight`, or `operator_note`).
+- `stages` — ordered list of stage objects:
+  - `type: "preflight"` — optional explicit first stage listing checks from
+    `profile_validity`, `dynamics_inputs_validity`,
+    `firmware_compile_size_record`. Even if omitted, all three mandatory checks
+    run first and report explicit pass/fail lines.
+  - `type: "physical_pause"` — human `instruction`, `safety_confirmation`, and
+    optional `captures` (`{key, prompt, dry_run_value}`).
+  - `type: "serial_commands"` — ordered `steps`, each with `id`, `command`,
+    `expected_pattern` (Python regex; named groups `(?P<key>...)` capture
+    values automatically), optional `description`, and optional `capture_as`
+    (captures the full stripped reply under that key).
+
+## Tests
+
+Run the session runner test suite (dry-run end-to-end, real-hardware refusal
+without flags, preflight failures, missing-data detection, and plan schema
+validation):
+
+```sh
+python3 tools/test_session_runner.py
+```

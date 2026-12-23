@@ -25,7 +25,7 @@ PYTHON = re.compile(
 )
 MAKE = re.compile(r"make\s+-C\s+([\w.-]+(?:/[\w.-]+)*/?)(?=\s|$)")
 SKETCH = re.compile(r"arduino-cli\s+(?:compile|upload)\s+.*?((?<!\S)[\w.-]+/\S+)\s*$")
-GENERATED = ("cad/out/", "session1_record/", "calibration_record/")
+GENERATED = ("cad/out/", "session1_record/", "calibration_record/", "session_output/")
 
 
 def markdown_lines(source):
