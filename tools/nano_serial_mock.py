@@ -25,6 +25,15 @@ same inputs as the former "%d %f" scan): a valid line answers `set`. A deg that 
 not finite as the firmware's float (nan, inf, or too large such as 1e39) answers the
 usage line. The help line is the one in the firmware source.
 
+Optional `hils_log` records the boot banner and command exchange in the shared
+versioned JSONL contract (tools/hils_log.py): pass a text stream (wrapped in a
+HilsLogWriter with `clock` for synthetic timestamps) or an existing writer.
+Commands longer than the 31-character firmware buffer are logged as the
+truncated buffer (including rejected `u` lines), and `responsive=False` records
+commands without replies. Recording never changes replies. `log_fault(...)`
+adds a manual annotation marker record without coupling to `PcaFaultPrototype`
+or changing mock behavior.
+
 Usage: python3 tools/nano_serial_mock.py  (type commands, replies are printed)
 """
 import math
@@ -32,6 +41,8 @@ import re
 import struct
 import sys
 import time
+
+from hils_log import HilsLogWriter, fault_marker
 
 HELP = ("cmds: n=neutral, c=center90, s <ch> <deg>, g=gait on/off, "
         "p=posture log on/off, u <stride> <duty> <turn>=gait params, i=PCA9685 status, ?=help")
@@ -108,9 +119,21 @@ class MockNano:
     """Serial-port stand-in with the subset of the pyserial API scripts use."""
 
     def __init__(self, imu_present=False, responsive=True, boot_banner=True,
-                 timeout=1.0, sleep=time.sleep, *, pca_fault=None, track_gait_blend=False):
+                 timeout=1.0, sleep=time.sleep, *, pca_fault=None, track_gait_blend=False,
+                 hils_log=None, clock=None):
         self.imu_present, self.responsive = imu_present, responsive
         self.timeout, self._sleep = timeout, sleep
+        self._hils_clock = None
+        if hils_log is not None and hasattr(hils_log, "record"):
+            self._hils_log = hils_log
+            self._hils_clock = clock
+        elif hils_log is not None:
+            self._hils_log = HilsLogWriter(
+                hils_log, source="nano_serial_mock", clock=clock,
+            )
+        else:
+            self._hils_log = None
+        self._log_reply_parts = None
         self.gait_running = self.posture_logging = False
         self.gait = list(GAIT_DEFAULTS)
         self.blending = False
@@ -132,6 +155,36 @@ class MockNano:
         self._record_pca_writes()  # Boot neutral writes follow either probe result.
         if boot_banner:
             self._println(HELP)
+        self._log_record(command=None,
+                         reply=HELP if boot_banner and self.responsive else None)
+
+    def _pca_snapshot(self):
+        fault = self._pca_fault
+        if fault.boot_present is None:
+            boot = "unknown"
+        else:
+            boot = "present" if fault.boot_present else "absent"
+        return {
+            "boot": boot,
+            "write_failures": fault.write_failures,
+            "last_channel": fault.last_failed_channel,
+        }
+
+    def _log_record(self, *, command=None, reply=None, faults=None):
+        if self._hils_log is None:
+            return
+        timestamp = self._hils_clock() if self._hils_clock is not None else None
+        self._hils_log.record(
+            timestamp_ms=timestamp, command=command, reply=reply,
+            servo_cmd=list(self.servo_cmd), pca9685=self._pca_snapshot(),
+            faults=faults,
+        )
+
+    def log_fault(self, fault_type, **params):
+        """Append a validated fault-injection marker record; behavior is unchanged."""
+        marker = fault_marker(fault_type, **params)
+        self._log_record(command=None, faults=[marker])
+        return marker
 
     # ----- pyserial-like API -----
     @property
@@ -214,23 +267,34 @@ class MockNano:
         self._pca_fault._record_writes(channels)
 
     def _println(self, text):
-        if self.responsive:
-            self._out += text.encode("latin-1") + b"\r\n"  # Serial.println ends with CR LF
+        if not self.responsive:
+            return
+        if self._log_reply_parts is not None:
+            self._log_reply_parts.append(text)
+        self._out += text.encode("latin-1") + b"\r\n"  # Serial.println ends with CR LF
 
     def _feed(self, c):  # pollSerial()
         if c in "\r\n":
             if self._buf:
-                if self._truncated and self._buf[0] == "u":
-                    self._println(GAIT_USAGE)
-                else:
-                    self._run(self._buf)
+                self._run(self._buf, truncated=self._truncated)
             self._buf, self._truncated = "", False
         elif len(self._buf) < CMD_BUF - 1:
             self._buf += c
         else:
             self._truncated = True
 
-    def _run(self, line):  # runCommand()
+    def _run(self, line, *, truncated=False):  # runCommand()
+        self._log_reply_parts = []
+        try:
+            if truncated and line[0] == "u":
+                self._println(GAIT_USAGE)
+            else:
+                self._dispatch(line)
+        finally:
+            parts, self._log_reply_parts = self._log_reply_parts, None
+            self._log_record(command=line, reply="\r\n".join(parts) if parts else None)
+
+    def _dispatch(self, line):
         cmd = line[0]
         if cmd == "n":
             self._stop_gait()
