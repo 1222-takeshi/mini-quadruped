@@ -76,7 +76,9 @@ What happens during `--dry-run`:
 2. **Physical-action pauses** are printed and recorded as
    `dry_run_auto_acknowledged`. Physical measurements are **never invented** in
    dry-run, so physical fields declared in `required_fields` intentionally
-   appear in the missing-data checklist.
+   appear in the missing-data checklist (even if a plan sets a `dry_run_value`
+   placeholder, simulated values and serial captures are tracked by provenance
+   and never satisfy `physical_action` requirements).
 3. **Serial stages** run against `MockNano` (`tools/nano_serial_mock.py`) with
    deterministic synthetic timestamps in `hils_log.jsonl`. Any reply mismatch
    or timeout stops further serial commands immediately and exits with code `1`.
@@ -88,6 +90,8 @@ What happens during `--dry-run`:
      ```sh
      python3 tools/hils_log_replay.py session_output/hils_log.jsonl --check
      ```
+     Any prior `hils_log.jsonl` in `--output-dir` is removed at session start so
+     a failed or aborted rerun cannot leave a stale log behind.
    - `missing_data.md` and `missing_data.json` — checklist of every
      `required_fields` entry in the plan, separating missing fields (with
      reason) from captured fields (with value, stage, and step).
@@ -101,7 +105,8 @@ entry remains uncaptured at the end of a run.
 
 Real serial execution is **refused by default**. Calling the runner without
 `--dry-run` fails immediately with exit code `2` (creating no output directory
-and touching no serial device) unless **both** flags are explicitly supplied:
+and touching no serial device) unless **both** full flags are explicitly
+supplied (long-option abbreviations are disabled):
 
 - `--port <device>` (for example `/dev/ttyUSB0`)
 - `--i-understand-real-hardware`

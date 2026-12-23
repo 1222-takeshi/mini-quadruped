@@ -142,7 +142,7 @@ def load_plan(path: Path | str) -> dict[str, Any]:
     plan_path = Path(path)
     try:
         raw = plan_path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise PlanError(f"{plan_path}: unable to read plan ({exc})") from exc
     try:
         data = json.loads(
@@ -384,7 +384,7 @@ def check_preflight_profile(paths: PreflightPaths) -> tuple[bool, str]:
     """Run tools/check_profile.py validation and CAD/firmware consistency logic."""
     try:
         profile = pl.load_profile(paths.profile, validate=False)
-    except (OSError, ValueError) as exc:
+    except (OSError, UnicodeError, ValueError) as exc:
         return False, f"unable to load profile {paths.profile}: {exc}"
 
     try:
@@ -392,7 +392,7 @@ def check_preflight_profile(paths: PreflightPaths) -> tuple[bool, str]:
             profile,
             firmware_path=paths.firmware,
         )
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
         return False, f"profile consistency error: {exc}"
 
     failed = [msg for ok, msg in results if not ok]
@@ -411,7 +411,15 @@ def check_preflight_dynamics_inputs(paths: PreflightPaths) -> tuple[bool, str]:
         params_data = cdi.load(paths.dynamics_params)
         cdi.check_params(params_data, urdf_root)
         scenario_count = cdi.check_scenarios(paths.dynamics_scenarios)
-    except (AttributeError, KeyError, OSError, TypeError, ValueError, ET.ParseError) as exc:
+    except (
+        AttributeError,
+        KeyError,
+        OSError,
+        TypeError,
+        UnicodeError,
+        ValueError,
+        ET.ParseError,
+    ) as exc:
         return False, f"dynamics inputs check failed: {exc}"
     return (
         True,
@@ -424,7 +432,7 @@ def check_preflight_firmware_compile_size(paths: PreflightPaths) -> tuple[bool, 
     """Verify firmware compile-size record exists in sketch header and docs/BRINGUP.md."""
     try:
         sketch_text = paths.firmware.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         return False, f"cannot read firmware sketch {paths.firmware}: {exc}"
 
     if "*/" not in sketch_text:
@@ -447,7 +455,7 @@ def check_preflight_firmware_compile_size(paths: PreflightPaths) -> tuple[bool, 
 
     try:
         bringup_text = paths.bringup_doc.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         return False, f"cannot read bring-up doc {paths.bringup_doc}: {exc}"
 
     _, heading, section = bringup_text.partition("\n### Nano compile size\n\n")
@@ -495,7 +503,10 @@ def run_preflight_checks(
 
     results: list[dict[str, Any]] = []
     for name in ordered:
-        ok, detail = runners[name](paths)
+        try:
+            ok, detail = runners[name](paths)
+        except (OSError, UnicodeError, ValueError) as exc:
+            ok, detail = False, f"{name} error: {exc}"
         results.append(
             {
                 "check": name,
@@ -528,9 +539,13 @@ class RecordedSerialTransport:
         written = self._port.write(payload)
         if written is not None and written != len(payload):
             raise OSError(f"short serial write ({written}/{len(payload)} bytes)")
-        if hasattr(self._port, "flush"):
-            self._port.flush()
-        raw = self._port.readline()
+        try:
+            if hasattr(self._port, "flush"):
+                self._port.flush()
+            raw = self._port.readline()
+        except Exception:
+            self._writer.record(command=command, reply=None)
+            raise
         reply = raw.decode("latin-1").rstrip("\r\n") if raw.endswith(b"\n") else None
         self._writer.record(command=command, reply=reply)
         return raw
@@ -585,50 +600,113 @@ class _DeterministicClock:
         return value
 
 
+def _capture_satisfies_required_source(
+    capture: dict[str, Any],
+    required_source: str,
+) -> bool:
+    """Return True only when a capture's provenance satisfies the required source."""
+    cap_source = capture["source"]
+    simulated = bool(capture["simulated"])
+    if required_source == "serial_capture":
+        return cap_source == "serial_capture"
+    if required_source == "physical_action":
+        return cap_source == "physical_action" and not simulated
+    if required_source == "operator_note":
+        return cap_source in {"physical_action", "operator_note"} and not simulated
+    if required_source == "preflight":
+        return cap_source == "preflight" and not simulated
+    return False
+
+
 def _build_missing_data_checklist(
     plan: dict[str, Any],
-    captured: dict[str, dict[str, Any]],
+    captures_by_key: dict[str, list[dict[str, Any]]],
     capture_notes: dict[str, str],
 ) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     missing_keys: list[str] = []
     captured_keys: list[str] = []
+    physical_required_total = 0
+    physical_captured_count = 0
+    physical_missing_count = 0
 
     for req in plan.get("required_fields", []):
         key = req["key"]
-        if key in captured:
-            info = captured[key]
+        req_source = req["source"]
+        is_physical = req_source == "physical_action"
+        if is_physical:
+            physical_required_total += 1
+
+        candidates = captures_by_key.get(key, [])
+        matching = [
+            cap
+            for cap in candidates
+            if _capture_satisfies_required_source(cap, req_source)
+        ]
+        if matching:
+            info = matching[-1]
             captured_keys.append(key)
+            if is_physical:
+                physical_captured_count += 1
             items.append(
                 {
                     "key": key,
-                    "source": req["source"],
+                    "source": req_source,
                     "description": req["description"],
                     "status": "captured",
                     "value": info["value"],
                     "captured_in_stage": info["stage_id"],
                     "captured_in_step": info["step_id"],
+                    "capture_source": info["source"],
+                    "provenance": info["provenance"],
+                    "simulated": info["simulated"],
                 }
             )
         else:
             missing_keys.append(key)
-            reason = capture_notes.get(key, "not captured by any executed step")
-            items.append(
-                {
-                    "key": key,
-                    "source": req["source"],
-                    "description": req["description"],
-                    "status": "missing",
-                    "value": None,
-                    "reason": reason,
-                }
-            )
+            if is_physical:
+                physical_missing_count += 1
+            if candidates:
+                rejected = candidates[-1]
+                if rejected["provenance"] == "dry_run_value":
+                    reason = "dry_run_value is simulated and cannot satisfy required field"
+                else:
+                    reason = (
+                        f"captured from {rejected['source']} ({rejected['provenance']}), "
+                        f"which does not satisfy required source '{req_source}'"
+                    )
+            else:
+                reason = capture_notes.get(key, "not captured by any executed step")
+            item: dict[str, Any] = {
+                "key": key,
+                "source": req_source,
+                "description": req["description"],
+                "status": "missing",
+                "value": None,
+                "reason": reason,
+            }
+            if candidates:
+                item["rejected_captures"] = [
+                    {
+                        "value": cap["value"],
+                        "capture_source": cap["source"],
+                        "provenance": cap["provenance"],
+                        "simulated": cap["simulated"],
+                        "stage_id": cap["stage_id"],
+                        "step_id": cap["step_id"],
+                    }
+                    for cap in candidates
+                ]
+            items.append(item)
 
     return {
         "plan_name": plan["name"],
         "required_total": len(items),
         "captured_count": len(captured_keys),
         "missing_count": len(missing_keys),
+        "physical_required_total": physical_required_total,
+        "physical_captured_count": physical_captured_count,
+        "physical_missing_count": physical_missing_count,
         "captured_keys": captured_keys,
         "missing_keys": missing_keys,
         "items": items,
@@ -670,7 +748,8 @@ def _render_missing_data_md(checklist: dict[str, Any], mode: str) -> str:
         for item in captured_items:
             lines.append(
                 f"- [x] `{item['key']}` (`{item['source']}`) = `{item['value']}` "
-                f"(stage `{item['captured_in_stage']}`, step `{item['captured_in_step']}`)"
+                f"(stage `{item['captured_in_stage']}`, step `{item['captured_in_step']}`, "
+                f"provenance `{item['provenance']}`)"
             )
     return "\n".join(lines) + "\n"
 
@@ -764,6 +843,10 @@ def run_session(
     summary_json_path = out_dir / "summary.json"
     summary_md_path = out_dir / "summary.md"
 
+    # Clear any previous run's HILS log before execution so a failed or aborted
+    # rerun cannot leave a stale hils_log.jsonl alongside the new summary.
+    hils_log_path.unlink(missing_ok=True)
+
     serial_cfg = {
         "baud_rate": 9600,
         "timeout_s": 1.0,
@@ -773,7 +856,7 @@ def run_session(
     }
 
     transcript: list[dict[str, Any]] = []
-    captured: dict[str, dict[str, Any]] = {}
+    captures_by_key: dict[str, list[dict[str, Any]]] = {}
     capture_notes: dict[str, str] = {}
     preflight_results: list[dict[str, Any]] = []
     counts = {
@@ -786,6 +869,27 @@ def run_session(
     aborted_by_operator = False
     failure_reason: str | None = None
     hils_log_written = False
+
+    def record_capture(
+        *,
+        key: str,
+        value: Any,
+        source: str,
+        provenance: str,
+        simulated: bool,
+        stage_id: str,
+        step_id: str,
+    ) -> dict[str, Any]:
+        entry = {
+            "value": value,
+            "source": source,
+            "provenance": provenance,
+            "simulated": simulated,
+            "stage_id": stage_id,
+            "step_id": step_id,
+        }
+        captures_by_key.setdefault(key, []).append(entry)
+        return entry
 
     def add_entry(
         *,
@@ -922,17 +1026,24 @@ def run_session(
                 counts["physical_pauses"] += 1
 
                 if mode == "dry-run":
-                    stage_captures: dict[str, Any] = {}
+                    stage_simulated_captures: dict[str, Any] = {}
                     for cap in stage.get("captures", []):
                         key = cap["key"]
                         drv = cap.get("dry_run_value")
                         if drv is not None and drv != "":
-                            captured[key] = {
-                                "value": drv,
-                                "stage_id": stage_id,
-                                "step_id": f"capture:{key}",
-                            }
-                            stage_captures[key] = drv
+                            record_capture(
+                                key=key,
+                                value=drv,
+                                source="dry_run_placeholder",
+                                provenance="dry_run_value",
+                                simulated=True,
+                                stage_id=stage_id,
+                                step_id=f"capture:{key}",
+                            )
+                            stage_simulated_captures[key] = drv
+                            capture_notes[key] = (
+                                "dry_run_value is simulated and cannot satisfy required field"
+                            )
                         else:
                             capture_notes[key] = "physical action not performed in dry-run"
                     out("  DRY-RUN PAUSE: auto-acknowledged (no hardware action performed)")
@@ -944,7 +1055,8 @@ def run_session(
                         detail="Auto-acknowledged in --dry-run (physical action not performed)",
                         instruction=stage["instruction"],
                         safety_confirmation=stage["safety_confirmation"],
-                        captures=stage_captures,
+                        captures={},
+                        simulated_captures=stage_simulated_captures,
                     )
                 else:
                     try:
@@ -972,7 +1084,7 @@ def run_session(
                         )
                         continue
 
-                    stage_captures = {}
+                    stage_captures: dict[str, Any] = {}
                     for cap in stage.get("captures", []):
                         key = cap["key"]
                         try:
@@ -980,11 +1092,15 @@ def run_session(
                         except (EOFError, KeyboardInterrupt):
                             val = ""
                         if val:
-                            captured[key] = {
-                                "value": val,
-                                "stage_id": stage_id,
-                                "step_id": f"capture:{key}",
-                            }
+                            record_capture(
+                                key=key,
+                                value=val,
+                                source="physical_action",
+                                provenance="operator_input",
+                                simulated=False,
+                                stage_id=stage_id,
+                                step_id=f"capture:{key}",
+                            )
                             stage_captures[key] = val
                         else:
                             capture_notes[key] = "left blank by operator"
@@ -1138,22 +1254,34 @@ def run_session(
                                     reply=reply_text,
                                 )
                             else:
+                                serial_provenance = (
+                                    "mock_serial" if mode == "dry-run" else "real_serial"
+                                )
+                                serial_simulated = mode == "dry-run"
                                 step_captures: dict[str, Any] = {}
                                 for group_key, group_val in match.groupdict().items():
                                     if group_val is not None and group_val != "":
-                                        captured[group_key] = {
-                                            "value": group_val,
-                                            "stage_id": stage_id,
-                                            "step_id": step_id,
-                                        }
+                                        record_capture(
+                                            key=group_key,
+                                            value=group_val,
+                                            source="serial_capture",
+                                            provenance=serial_provenance,
+                                            simulated=serial_simulated,
+                                            stage_id=stage_id,
+                                            step_id=step_id,
+                                        )
                                         step_captures[group_key] = group_val
                                 if step.get("capture_as"):
                                     cap_key = step["capture_as"]
-                                    captured[cap_key] = {
-                                        "value": reply_text,
-                                        "stage_id": stage_id,
-                                        "step_id": step_id,
-                                    }
+                                    record_capture(
+                                        key=cap_key,
+                                        value=reply_text,
+                                        source="serial_capture",
+                                        provenance=serial_provenance,
+                                        simulated=serial_simulated,
+                                        stage_id=stage_id,
+                                        step_id=step_id,
+                                    )
                                     step_captures[cap_key] = reply_text
 
                                 counts["serial_passed"] += 1
@@ -1203,10 +1331,43 @@ def run_session(
             hils_log_written = False
 
     # Build missing-data checklist
-    checklist = _build_missing_data_checklist(plan, captured, capture_notes)
+    checklist = _build_missing_data_checklist(plan, captures_by_key, capture_notes)
     counts["required_total"] = checklist["required_total"]
     counts["required_captured"] = checklist["captured_count"]
     counts["required_missing"] = checklist["missing_count"]
+    counts["physical_required_total"] = checklist["physical_required_total"]
+    counts["physical_captured"] = checklist["physical_captured_count"]
+    counts["physical_missing"] = checklist["physical_missing_count"]
+
+    required_by_key = {req["key"]: req["source"] for req in plan.get("required_fields", [])}
+    captured_fields_summary: dict[str, Any] = {}
+    capture_provenance_summary: dict[str, dict[str, Any]] = {}
+    for key, cap_list in captures_by_key.items():
+        if key in required_by_key:
+            req_source = required_by_key[key]
+            valid = [
+                cap
+                for cap in cap_list
+                if _capture_satisfies_required_source(cap, req_source)
+            ]
+            if not valid:
+                continue
+            chosen = valid[-1]
+        else:
+            non_placeholder = [
+                cap for cap in cap_list if cap["source"] != "dry_run_placeholder"
+            ]
+            if not non_placeholder:
+                continue
+            chosen = non_placeholder[-1]
+        captured_fields_summary[key] = chosen["value"]
+        capture_provenance_summary[key] = {
+            "source": chosen["source"],
+            "provenance": chosen["provenance"],
+            "simulated": chosen["simulated"],
+            "stage_id": chosen["stage_id"],
+            "step_id": chosen["step_id"],
+        }
 
     if halted:
         status = "ABORTED" if aborted_by_operator else "FAIL"
@@ -1233,7 +1394,8 @@ def run_session(
         "failure_reason": failure_reason,
         "preflight": preflight_results,
         "counts": counts,
-        "captured_fields": {key: info["value"] for key, info in captured.items()},
+        "captured_fields": captured_fields_summary,
+        "capture_provenance": capture_provenance_summary,
         "missing_required_fields": checklist["missing_keys"],
         "artifacts": {
             "transcript": transcript_path.name,
@@ -1281,7 +1443,8 @@ def run_session(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run a mini-quadruped session plan in --dry-run (mock) or guarded real-serial mode."
+        description="Run a mini-quadruped session plan in --dry-run (mock) or guarded real-serial mode.",
+        allow_abbrev=False,
     )
     parser.add_argument("plan", type=Path, help="Path to session plan JSON file.")
     parser.add_argument(

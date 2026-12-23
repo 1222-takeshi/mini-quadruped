@@ -177,6 +177,22 @@ class RealHardwareSafetyGateTest(unittest.TestCase):
             self.assertFalse(called)
             self.assertFalse(out_dir.exists())
 
+    def test_cli_rejects_abbreviated_hardware_flags(self):
+        cases = (
+            ("abbrev_both", ["--po", "/dev/unused", "--i"]),
+            ("full_port_abbrev_ack_short", ["--port", "/dev/unused", "--i"]),
+            ("full_port_abbrev_ack_mid", ["--port", "/dev/unused", "--i-understand"]),
+            ("abbrev_port_full_ack", ["--po", "/dev/unused", "--i-understand-real-hardware"]),
+            ("abbrev_dry_run", ["--dry"]),
+        )
+        for label, extra_args in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                out_dir = Path(tmp) / "should_not_exist"
+                res = _run_cli(str(SAMPLE_PLAN), "--output-dir", str(out_dir), *extra_args)
+                self.assertEqual(res.returncode, 2, f"{label}: stdout={res.stdout} stderr={res.stderr}")
+                self.assertIn("unrecognized arguments", res.stderr)
+                self.assertFalse(out_dir.exists(), f"{label}: output dir must not be created")
+
 
 class MissingDataDetectionTest(unittest.TestCase):
     def test_strict_required_fields_fails_when_physical_fields_uncaptured(self):
@@ -284,6 +300,172 @@ class MissingDataDetectionTest(unittest.TestCase):
             self.assertEqual(result["summary"]["captured_fields"]["center_reply"], "center")
             self.assertEqual(result["summary"]["captured_fields"]["pca_boot"], "present")
 
+    def test_dry_run_value_does_not_satisfy_physical_action_or_strict_required_fields(self):
+        plan = sr.load_plan(SAMPLE_PLAN)
+        for stage in plan["stages"]:
+            if stage["type"] == "physical_pause":
+                for cap in stage.get("captures", []):
+                    cap["dry_run_value"] = "5.12" if cap["key"] == "ubec_rail_voltage_v" else "yes"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = sr.run_session(
+                plan,
+                output_dir=Path(tmp) / "dry_run_val",
+                dry_run=True,
+                strict_required_fields=True,
+                out=lambda _msg: None,
+            )
+            self.assertEqual(result["exit_code"], 1)
+            self.assertEqual(result["summary"]["status"], "FAIL")
+
+            checklist = result["checklist"]
+            self.assertEqual(checklist["physical_required_total"], 2)
+            self.assertEqual(checklist["physical_captured_count"], 0)
+            self.assertEqual(checklist["physical_missing_count"], 2)
+            self.assertEqual(
+                set(checklist["missing_keys"]),
+                {"ubec_rail_voltage_v", "servo_sweep_visual_ok"},
+            )
+            self.assertNotIn("ubec_rail_voltage_v", result["summary"]["captured_fields"])
+            self.assertNotIn("servo_sweep_visual_ok", result["summary"]["captured_fields"])
+
+            items = {item["key"]: item for item in checklist["items"]}
+            for key in ("ubec_rail_voltage_v", "servo_sweep_visual_ok"):
+                self.assertEqual(items[key]["status"], "missing")
+                self.assertIn("simulated", items[key]["reason"])
+                self.assertEqual(items[key]["rejected_captures"][0]["provenance"], "dry_run_value")
+                self.assertTrue(items[key]["rejected_captures"][0]["simulated"])
+
+    def test_serial_capture_cannot_satisfy_physical_action_required_field(self):
+        plan = {
+            "schema": "session-plan",
+            "schema_version": 1,
+            "name": "serial_vs_physical_provenance",
+            "description": "Verify serial replies cannot satisfy physical_action required fields.",
+            "required_fields": [
+                {
+                    "key": "ubec_rail_voltage_v",
+                    "description": "Physical multimeter voltage reading.",
+                    "source": "physical_action",
+                },
+                {
+                    "key": "servo_sweep_visual_ok",
+                    "description": "Physical visual inspection confirmation.",
+                    "source": "physical_action",
+                },
+            ],
+            "stages": [
+                {
+                    "id": "preflight",
+                    "type": "preflight",
+                    "title": "Preflight",
+                    "checks": list(sr.MANDATORY_PREFLIGHT_CHECKS),
+                },
+                {
+                    "id": "pause",
+                    "type": "physical_pause",
+                    "title": "Pause",
+                    "instruction": "Measure voltage and inspect motion.",
+                    "safety_confirmation": "Confirm bench safety.",
+                    "captures": [
+                        {
+                            "key": "ubec_rail_voltage_v",
+                            "prompt": "Voltage",
+                            "dry_run_value": None,
+                        },
+                        {
+                            "key": "servo_sweep_visual_ok",
+                            "prompt": "Visual OK",
+                            "dry_run_value": None,
+                        },
+                    ],
+                },
+                {
+                    "id": "serial",
+                    "type": "serial_commands",
+                    "title": "Serial",
+                    "steps": [
+                        {
+                            "id": "center_group_spoof",
+                            "command": "c",
+                            "expected_pattern": r"^(?P<ubec_rail_voltage_v>center)$",
+                        },
+                        {
+                            "id": "neutral_capture_as_spoof",
+                            "command": "n",
+                            "expected_pattern": "^neutral$",
+                            "capture_as": "servo_sweep_visual_ok",
+                        },
+                    ],
+                },
+            ],
+        }
+
+        for mode_label, run_kwargs in (
+            ("dry_run", {"dry_run": True}),
+            (
+                "real_hardware",
+                {
+                    "dry_run": False,
+                    "port": "/dev/ttyFAKE_PROV",
+                    "i_understand_real_hardware": True,
+                    "serial_opener": lambda *_a: mock.MockNano(timeout=0),
+                    "input_fn": lambda _p, it=iter(["yes", "", ""]): next(it),
+                },
+            ),
+        ):
+            with self.subTest(mode=mode_label), tempfile.TemporaryDirectory() as tmp:
+                result = sr.run_session(
+                    plan,
+                    output_dir=Path(tmp) / mode_label,
+                    strict_required_fields=True,
+                    out=lambda _msg: None,
+                    **run_kwargs,
+                )
+                self.assertEqual(result["exit_code"], 1)
+                checklist = result["checklist"]
+                self.assertEqual(checklist["physical_required_total"], 2)
+                self.assertEqual(checklist["physical_captured_count"], 0)
+                self.assertEqual(checklist["missing_count"], 2)
+                self.assertEqual(
+                    set(checklist["missing_keys"]),
+                    {"ubec_rail_voltage_v", "servo_sweep_visual_ok"},
+                )
+                self.assertNotIn("ubec_rail_voltage_v", result["summary"]["captured_fields"])
+                self.assertNotIn("servo_sweep_visual_ok", result["summary"]["captured_fields"])
+                items = {item["key"]: item for item in checklist["items"]}
+                expected_prov = "mock_serial" if mode_label == "dry_run" else "real_serial"
+                for key in ("ubec_rail_voltage_v", "servo_sweep_visual_ok"):
+                    self.assertEqual(items[key]["status"], "missing")
+                    self.assertEqual(items[key]["rejected_captures"][0]["capture_source"], "serial_capture")
+                    self.assertEqual(items[key]["rejected_captures"][0]["provenance"], expected_prov)
+
+        # Also confirm real operator input is preserved and not overwritten by a later serial capture.
+        with tempfile.TemporaryDirectory() as tmp:
+            answers = iter(["yes", "5.18", "yes"])
+            result = sr.run_session(
+                plan,
+                output_dir=Path(tmp) / "real_valid_not_clobbered",
+                dry_run=False,
+                port="/dev/ttyFAKE_PROV",
+                i_understand_real_hardware=True,
+                strict_required_fields=True,
+                serial_opener=lambda *_a: mock.MockNano(timeout=0),
+                input_fn=lambda _prompt: next(answers),
+                out=lambda _msg: None,
+            )
+            self.assertEqual(result["exit_code"], 0)
+            self.assertEqual(result["checklist"]["physical_captured_count"], 2)
+            self.assertEqual(result["summary"]["captured_fields"]["ubec_rail_voltage_v"], "5.18")
+            self.assertEqual(result["summary"]["captured_fields"]["servo_sweep_visual_ok"], "yes")
+            self.assertEqual(
+                result["summary"]["capture_provenance"]["ubec_rail_voltage_v"]["provenance"],
+                "operator_input",
+            )
+            self.assertFalse(
+                result["summary"]["capture_provenance"]["ubec_rail_voltage_v"]["simulated"]
+            )
+
 
 class PreflightChecksTest(unittest.TestCase):
     def test_preflight_never_silently_skipped_even_when_omitted_from_plan(self):
@@ -376,6 +558,125 @@ class PreflightChecksTest(unittest.TestCase):
             self.assertEqual(pf_map["dynamics_inputs_validity"], "pass")
             self.assertEqual(pf_map["firmware_compile_size_record"], "fail")
 
+    def test_invalid_utf8_bringup_doc_reports_failed_check_and_writes_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bad_bringup = tmp_path / "BRINGUP_invalid.md"
+            bad_bringup.write_bytes(b"\xff\xfe\x80invalid utf-8\n")
+            out_dir = tmp_path / "utf8_fail"
+            res = _run_cli(
+                str(SAMPLE_PLAN),
+                "--dry-run",
+                "--bringup-doc",
+                str(bad_bringup),
+                "--output-dir",
+                str(out_dir),
+            )
+            self.assertEqual(res.returncode, 1, res.stderr + "\n" + res.stdout)
+            self.assertNotIn("Traceback", res.stderr)
+            self.assertRegex(res.stdout, r"(?m)^PASS profile_validity: ")
+            self.assertRegex(res.stdout, r"(?m)^PASS dynamics_inputs_validity: ")
+            self.assertRegex(res.stdout, r"(?m)^FAIL firmware_compile_size_record: ")
+
+            summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["status"], "FAIL")
+            pf_map = {pf["check"]: pf["status"] for pf in summary["preflight"]}
+            self.assertEqual(
+                pf_map,
+                {
+                    "profile_validity": "pass",
+                    "dynamics_inputs_validity": "pass",
+                    "firmware_compile_size_record": "fail",
+                },
+            )
+            self.assertTrue((out_dir / "summary.md").is_file())
+            self.assertTrue((out_dir / "transcript.jsonl").is_file())
+            transcript = _read_jsonl(out_dir / "transcript.jsonl")
+            pf_entries = {
+                row["step_id"]: row["status"]
+                for row in transcript
+                if row["stage_type"] == "preflight"
+            }
+            self.assertEqual(pf_entries, pf_map)
+            self.assertIsNone(summary["artifacts"]["hils_log"])
+            self.assertFalse((out_dir / "hils_log.jsonl").exists())
+
+    def test_invalid_utf8_firmware_sketch_reports_failed_checks_without_crashing(self):
+        plan = sr.load_plan(SAMPLE_PLAN)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bad_fw = tmp_path / "quadruped_nano.ino"
+            bad_fw.write_bytes(b"\xff\xfe\x80invalid firmware\n")
+            out_dir = tmp_path / "utf8_fw_fail"
+            result = sr.run_session(
+                plan,
+                output_dir=out_dir,
+                dry_run=True,
+                preflight_paths=sr.PreflightPaths(firmware=bad_fw),
+                out=lambda _msg: None,
+            )
+            self.assertEqual(result["exit_code"], 1)
+            pf_map = {pf["check"]: pf["status"] for pf in result["summary"]["preflight"]}
+            self.assertEqual(
+                pf_map,
+                {
+                    "profile_validity": "fail",
+                    "dynamics_inputs_validity": "pass",
+                    "firmware_compile_size_record": "fail",
+                },
+            )
+            self.assertTrue((out_dir / "summary.json").is_file())
+            self.assertTrue((out_dir / "transcript.jsonl").is_file())
+
+    def test_failed_rerun_clears_stale_hils_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            out_dir = tmp_path / "reused_output"
+            hils_path = out_dir / "hils_log.jsonl"
+
+            # First run succeeds and writes a valid HILS log.
+            first = _run_cli(str(SAMPLE_PLAN), "--dry-run", "--output-dir", str(out_dir))
+            self.assertEqual(first.returncode, 0, first.stderr + "\n" + first.stdout)
+            self.assertTrue(hils_path.is_file())
+
+            # Second run into the same directory fails preflight; stale HILS log must be removed.
+            bad_bringup = tmp_path / "BRINGUP_missing.md"
+            bad_bringup.write_text("# No compile size\n", encoding="utf-8")
+            second = _run_cli(
+                str(SAMPLE_PLAN),
+                "--dry-run",
+                "--bringup-doc",
+                str(bad_bringup),
+                "--output-dir",
+                str(out_dir),
+            )
+            self.assertEqual(second.returncode, 1)
+            summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["status"], "FAIL")
+            self.assertIsNone(summary["artifacts"]["hils_log"])
+            self.assertFalse(hils_path.exists(), "stale hils_log.jsonl must not remain after failed rerun")
+
+            # Re-populate with a passing run, then abort in real mode before serial starts.
+            third = _run_cli(str(SAMPLE_PLAN), "--dry-run", "--output-dir", str(out_dir))
+            self.assertEqual(third.returncode, 0)
+            self.assertTrue(hils_path.is_file())
+
+            plan = sr.load_plan(SAMPLE_PLAN)
+            aborted = sr.run_session(
+                plan,
+                output_dir=out_dir,
+                dry_run=False,
+                port="/dev/ttyFAKE_ABORT",
+                i_understand_real_hardware=True,
+                serial_opener=lambda *_a: (_ for _ in ()).throw(AssertionError("should not open")),
+                input_fn=lambda _prompt: "no",
+                out=lambda _msg: None,
+            )
+            self.assertEqual(aborted["exit_code"], 1)
+            self.assertEqual(aborted["summary"]["status"], "ABORTED")
+            self.assertIsNone(aborted["summary"]["artifacts"]["hils_log"])
+            self.assertFalse(hils_path.exists(), "stale hils_log.jsonl must not remain after aborted rerun")
+
 
 class SerialErrorAndGuardedRealPathTest(unittest.TestCase):
     def test_boot_banner_timeout_fails_cleanly(self):
@@ -453,6 +754,65 @@ class SerialErrorAndGuardedRealPathTest(unittest.TestCase):
                 hlog.replay_commands(records),
                 ["?", "i", "c", "s 0 0", "s 0 90", "s 0 180", "n", "p", "i"],
             )
+
+    def test_real_mode_logs_sent_command_with_absent_reply_when_readline_raises(self):
+        """If write() succeeds on a hardware port and readline() raises, log the command."""
+
+        class FailReadAfterWritePort:
+            def __init__(self) -> None:
+                self._inner = mock.MockNano(timeout=0)
+                self._writes = 0
+
+            def write(self, data: bytes) -> int:
+                self._writes += 1
+                return self._inner.write(data)
+
+            def flush(self) -> None:
+                pass
+
+            def readline(self) -> bytes:
+                # Allow boot banner (_writes == 0) and first command '?' (_writes == 1),
+                # then fail reading the reply for second command 'i' (_writes == 2).
+                if self._writes == 2:
+                    raise OSError("simulated serial read disconnect")
+                return self._inner.readline()
+
+            def close(self) -> None:
+                self._inner.close()
+
+        plan = sr.load_plan(SAMPLE_PLAN)
+        answers = iter(["yes", "5.10"])
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "read_raise"
+            result = sr.run_session(
+                plan,
+                output_dir=out_dir,
+                dry_run=False,
+                port="/dev/ttyFAKE_READ_ERR",
+                i_understand_real_hardware=True,
+                serial_opener=lambda *_a: FailReadAfterWritePort(),
+                input_fn=lambda _prompt: next(answers),
+                out=lambda _msg: None,
+            )
+            self.assertEqual(result["exit_code"], 1)
+            self.assertEqual(result["summary"]["status"], "FAIL")
+            self.assertEqual(result["summary"]["artifacts"]["hils_log"], "hils_log.jsonl")
+
+            hils_path = out_dir / "hils_log.jsonl"
+            records = hlog.load_log(hils_path)
+            self.assertEqual(hlog.replay_commands(records), ["?", "i"])
+            last = records[-1]
+            self.assertEqual(last["source"], "hardware")
+            self.assertEqual(last["command"], "i")
+            self.assertNotIn("reply", last)
+
+            replay_res = subprocess.run(
+                [sys.executable, str(REPLAY), str(hils_path), "--check"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(replay_res.returncode, 0, replay_res.stderr)
 
 
 class PlanValidationTest(unittest.TestCase):
