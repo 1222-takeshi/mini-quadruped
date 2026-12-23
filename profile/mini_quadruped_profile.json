@@ -1,0 +1,870 @@
+{
+  "schema_version": "1.0",
+  "profile_version": 1,
+  "robot_id": "mini_quadruped",
+  "unit_id": "unit-01",
+  "description": "Individual hardware profile v1 for mini-quadruped unit-01 (R3). Measured slots stay null/unmeasured until real hardware measurements from Session 1 are recorded with provenance.",
+  "geometry": {
+    "defaults": {
+      "upper_link_l1": {
+        "value": 50.0,
+        "unit": "mm",
+        "status": "default",
+        "provenance": {
+          "source": "cad/make_parts.py (L1), software/leg_ik.hpp (l1)",
+          "note": "Fixed hip-axis to knee-axis link length."
+        }
+      },
+      "lower_link_l2": {
+        "value": 60.0,
+        "unit": "mm",
+        "status": "default",
+        "provenance": {
+          "source": "cad/make_parts.py (L2), software/leg_ik.hpp (l2)",
+          "note": "Fixed knee-axis to foot-tip link length."
+        }
+      },
+      "hip_x": {
+        "value": 45.0,
+        "unit": "mm",
+        "status": "default",
+        "provenance": {
+          "source": "cad/make_parts.py (HIP_X), cad/assembly_check.py (HIP_X)",
+          "note": "Design hip axis x half-spacing (90 mm front-to-rear)."
+        }
+      },
+      "hip_y": {
+        "value": 36.0,
+        "unit": "mm",
+        "status": "default",
+        "provenance": {
+          "source": "cad/make_parts.py (HIP_Y), cad/assembly_check.py (HIP_Y)",
+          "note": "Design hip axis y half-spacing (72 mm left-to-right)."
+        }
+      },
+      "hip_z": {
+        "value": -50.0,
+        "unit": "mm",
+        "status": "default",
+        "provenance": {
+          "source": "cad/assembly_check.py (HIP_Z)",
+          "note": "Hip axis z coordinate relative to top deck centre."
+        }
+      },
+      "link_y_offset": {
+        "value": 10.0,
+        "unit": "mm",
+        "status": "default",
+        "provenance": {
+          "source": "cad/assembly_check.py (LINK_Y_OFF)",
+          "note": "Link plane outboard offset from hip shaft plane."
+        }
+      },
+      "hip_height": {
+        "value": 95.0,
+        "unit": "mm",
+        "status": "default",
+        "provenance": {
+          "source": "cad/assembly_check.py (HIP_H), software/gait.hpp (hip_height)",
+          "note": "Neutral stance vertical distance from hip axis to foot tip."
+        }
+      },
+      "deck_l": {
+        "value": 116.0,
+        "unit": "mm",
+        "status": "default",
+        "provenance": {
+          "source": "cad/make_parts.py (DECK_L)",
+          "note": "Top and bottom deck length."
+        }
+      },
+      "deck_w": {
+        "value": 78.0,
+        "unit": "mm",
+        "status": "default",
+        "provenance": {
+          "source": "cad/make_parts.py (DECK_W)",
+          "note": "Top and bottom deck width."
+        }
+      },
+      "deck_t": {
+        "value": 3.0,
+        "unit": "mm",
+        "status": "default",
+        "provenance": {
+          "source": "cad/make_parts.py (DECK_T)",
+          "note": "Deck plate thickness."
+        }
+      },
+      "deck_gap": {
+        "value": 28.0,
+        "unit": "mm",
+        "status": "default",
+        "provenance": {
+          "source": "cad/make_parts.py (DECK_GAP)",
+          "note": "Provisional spacer height between top and bottom decks; re-verify after battery measurement."
+        }
+      }
+    },
+    "measured": {
+      "servo_body_l": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure worst-case of 3 MG90S samples in Session 1 Section 0 (docs/FRAME_DESIGN.md)."
+        }
+      },
+      "servo_body_w": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure worst-case of 3 MG90S samples in Session 1 Section 0 (docs/FRAME_DESIGN.md)."
+        }
+      },
+      "servo_body_h": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure worst-case of 3 MG90S samples in Session 1 Section 0 (docs/FRAME_DESIGN.md)."
+        }
+      },
+      "flange_hole_spacing": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure MG90S mounting flange hole spacing in Session 1 Section 0 (docs/FRAME_DESIGN.md)."
+        }
+      },
+      "flange_hole_diameter": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure MG90S mounting flange hole diameter in Session 1 Section 0 (docs/FRAME_DESIGN.md)."
+        }
+      },
+      "horn_hole_pitch_diameter": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure shipped MG90S horn hole pitch circle in Session 1 Section 0 (docs/FRAME_DESIGN.md)."
+        }
+      },
+      "servo_plug_height": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure servo connector height fitted on PCA9685 header in Session 1 Section 0."
+        }
+      },
+      "battery_l": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure actual 2S Li-Ion battery pack length in Session 1 Section 0 (issue #18)."
+        }
+      },
+      "battery_w": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure actual 2S Li-Ion battery pack width in Session 1 Section 0 (issue #18)."
+        }
+      },
+      "battery_h": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure actual 2S Li-Ion battery pack height in Session 1 Section 0 (issue #18)."
+        }
+      },
+      "pca9685_l": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure actual PCA9685 board length in Session 1 Section 0."
+        }
+      },
+      "pca9685_w": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure actual PCA9685 board width in Session 1 Section 0."
+        }
+      },
+      "nano_l": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure actual Arduino Nano clone board length in Session 1 Section 0."
+        }
+      },
+      "nano_w": {
+        "value": null,
+        "unit": "mm",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Measure actual Arduino Nano clone board width in Session 1 Section 0."
+        }
+      }
+    }
+  },
+  "servos": {
+    "defaults": {
+      "servo_center": {
+        "value": 90.0,
+        "unit": "deg",
+        "status": "default",
+        "provenance": {
+          "source": "software/firmware/quadruped_nano/quadruped_nano.ino (SERVO_CENTER)",
+          "note": "Nominal mid-travel servo command angle."
+        }
+      },
+      "pwm_freq": {
+        "value": 50,
+        "unit": "Hz",
+        "status": "default",
+        "provenance": {
+          "source": "software/firmware/quadruped_nano/quadruped_nano.ino (PWM_FREQ)",
+          "note": "PCA9685 PWM frequency for MG90S servos."
+        }
+      },
+      "pulse_min": {
+        "value": 500,
+        "unit": "us",
+        "status": "default",
+        "provenance": {
+          "source": "software/firmware/quadruped_nano/quadruped_nano.ino (PULSE_MIN_US)",
+          "note": "Servo pulse width corresponding to 0 deg."
+        }
+      },
+      "pulse_max": {
+        "value": 2500,
+        "unit": "us",
+        "status": "default",
+        "provenance": {
+          "source": "software/firmware/quadruped_nano/quadruped_nano.ino (PULSE_MAX_US)",
+          "note": "Servo pulse width corresponding to 180 deg."
+        }
+      }
+    },
+    "legs": {
+      "FL": {
+        "hip": {
+          "channel": {
+            "value": 0,
+            "unit": "channel",
+            "status": "default",
+            "provenance": {
+              "source": "software/firmware/quadruped_nano/quadruped_nano.ino (CH_HIP[0])",
+              "note": "PCA9685 channel for FL hip."
+            }
+          },
+          "direction": {
+            "value": null,
+            "unit": "sign",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record +1 or -1 during Session 1 Section 2 calibration (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "offset": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record calibrated FL hip offset during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "range_min": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe lower FL hip angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "range_max": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe upper FL hip angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          }
+        },
+        "knee": {
+          "channel": {
+            "value": 1,
+            "unit": "channel",
+            "status": "default",
+            "provenance": {
+              "source": "software/firmware/quadruped_nano/quadruped_nano.ino (CH_KNEE[0])",
+              "note": "PCA9685 channel for FL knee."
+            }
+          },
+          "direction": {
+            "value": null,
+            "unit": "sign",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record +1 or -1 during Session 1 Section 2 calibration (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "offset": {
+            "value": -25.0,
+            "unit": "deg",
+            "status": "default",
+            "provenance": {
+              "source": "software/firmware/quadruped_nano/quadruped_nano.ino (KNEE_OFFSET), software/gait.hpp (knee_offset)",
+              "note": "Firmware default knee mounting offset prior to Session 1 Section 2 per-leg calibration."
+            }
+          },
+          "range_min": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe lower FL knee angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "range_max": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe upper FL knee angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          }
+        }
+      },
+      "FR": {
+        "hip": {
+          "channel": {
+            "value": 2,
+            "unit": "channel",
+            "status": "default",
+            "provenance": {
+              "source": "software/firmware/quadruped_nano/quadruped_nano.ino (CH_HIP[1])",
+              "note": "PCA9685 channel for FR hip."
+            }
+          },
+          "direction": {
+            "value": null,
+            "unit": "sign",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record +1 or -1 during Session 1 Section 2 calibration (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "offset": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record calibrated FR hip offset during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "range_min": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe lower FR hip angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "range_max": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe upper FR hip angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          }
+        },
+        "knee": {
+          "channel": {
+            "value": 3,
+            "unit": "channel",
+            "status": "default",
+            "provenance": {
+              "source": "software/firmware/quadruped_nano/quadruped_nano.ino (CH_KNEE[1])",
+              "note": "PCA9685 channel for FR knee."
+            }
+          },
+          "direction": {
+            "value": null,
+            "unit": "sign",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record +1 or -1 during Session 1 Section 2 calibration (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "offset": {
+            "value": -25.0,
+            "unit": "deg",
+            "status": "default",
+            "provenance": {
+              "source": "software/firmware/quadruped_nano/quadruped_nano.ino (KNEE_OFFSET), software/gait.hpp (knee_offset)",
+              "note": "Firmware default knee mounting offset prior to Session 1 Section 2 per-leg calibration."
+            }
+          },
+          "range_min": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe lower FR knee angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "range_max": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe upper FR knee angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          }
+        }
+      },
+      "RL": {
+        "hip": {
+          "channel": {
+            "value": 4,
+            "unit": "channel",
+            "status": "default",
+            "provenance": {
+              "source": "software/firmware/quadruped_nano/quadruped_nano.ino (CH_HIP[2])",
+              "note": "PCA9685 channel for RL hip."
+            }
+          },
+          "direction": {
+            "value": null,
+            "unit": "sign",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record +1 or -1 during Session 1 Section 2 calibration (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "offset": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record calibrated RL hip offset during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "range_min": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe lower RL hip angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "range_max": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe upper RL hip angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          }
+        },
+        "knee": {
+          "channel": {
+            "value": 5,
+            "unit": "channel",
+            "status": "default",
+            "provenance": {
+              "source": "software/firmware/quadruped_nano/quadruped_nano.ino (CH_KNEE[2])",
+              "note": "PCA9685 channel for RL knee."
+            }
+          },
+          "direction": {
+            "value": null,
+            "unit": "sign",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record +1 or -1 during Session 1 Section 2 calibration (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "offset": {
+            "value": -25.0,
+            "unit": "deg",
+            "status": "default",
+            "provenance": {
+              "source": "software/firmware/quadruped_nano/quadruped_nano.ino (KNEE_OFFSET), software/gait.hpp (knee_offset)",
+              "note": "Firmware default knee mounting offset prior to Session 1 Section 2 per-leg calibration."
+            }
+          },
+          "range_min": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe lower RL knee angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "range_max": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe upper RL knee angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          }
+        }
+      },
+      "RR": {
+        "hip": {
+          "channel": {
+            "value": 6,
+            "unit": "channel",
+            "status": "default",
+            "provenance": {
+              "source": "software/firmware/quadruped_nano/quadruped_nano.ino (CH_HIP[3])",
+              "note": "PCA9685 channel for RR hip."
+            }
+          },
+          "direction": {
+            "value": null,
+            "unit": "sign",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record +1 or -1 during Session 1 Section 2 calibration (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "offset": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record calibrated RR hip offset during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "range_min": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe lower RR hip angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "range_max": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe upper RR hip angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          }
+        },
+        "knee": {
+          "channel": {
+            "value": 7,
+            "unit": "channel",
+            "status": "default",
+            "provenance": {
+              "source": "software/firmware/quadruped_nano/quadruped_nano.ino (CH_KNEE[3])",
+              "note": "PCA9685 channel for RR knee."
+            }
+          },
+          "direction": {
+            "value": null,
+            "unit": "sign",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record +1 or -1 during Session 1 Section 2 calibration (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "offset": {
+            "value": -25.0,
+            "unit": "deg",
+            "status": "default",
+            "provenance": {
+              "source": "software/firmware/quadruped_nano/quadruped_nano.ino (KNEE_OFFSET), software/gait.hpp (knee_offset)",
+              "note": "Firmware default knee mounting offset prior to Session 1 Section 2 per-leg calibration."
+            }
+          },
+          "range_min": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe lower RR knee angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          },
+          "range_max": {
+            "value": null,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {
+              "source": null,
+              "note": "Record safe upper RR knee angle during Session 1 Section 2 (docs/BRINGUP.md Stage B)."
+            }
+          }
+        }
+      }
+    }
+  },
+  "mass": {
+    "total_estimated": {
+      "value": 317.2,
+      "unit": "g",
+      "status": "estimated",
+      "provenance": {
+        "source": "docs/FRAME_DESIGN.md, tools/make_urdf.py",
+        "note": "Sum of component midpoint estimates (8x13.4 g servos + 50 g electronics/wiring + 90 g battery/UBEC + 70 g printed frame); design budget 300-360 g."
+      }
+    },
+    "budget_min": {
+      "value": 300.0,
+      "unit": "g",
+      "status": "estimated",
+      "provenance": {
+        "source": "docs/FRAME_DESIGN.md",
+        "note": "Lower bound of total mass budget."
+      }
+    },
+    "budget_max": {
+      "value": 360.0,
+      "unit": "g",
+      "status": "estimated",
+      "provenance": {
+        "source": "docs/FRAME_DESIGN.md",
+        "note": "Upper bound of total mass budget."
+      }
+    },
+    "servo_unit": {
+      "value": 13.4,
+      "unit": "g",
+      "status": "estimated",
+      "provenance": {
+        "source": "docs/FRAME_DESIGN.md, tools/make_urdf.py",
+        "note": "Published typical MG90S mass per servo (8 active units = 107.2 g)."
+      }
+    },
+    "electronics_and_wiring": {
+      "value": 50.0,
+      "unit": "g",
+      "status": "estimated",
+      "provenance": {
+        "source": "docs/FRAME_DESIGN.md, tools/make_urdf.py",
+        "note": "Estimated mass of Nano clone, PCA9685, and wiring harness."
+      }
+    },
+    "battery_and_ubec": {
+      "value": 90.0,
+      "unit": "g",
+      "status": "estimated",
+      "provenance": {
+        "source": "docs/FRAME_DESIGN.md, tools/make_urdf.py",
+        "note": "Midpoint of 80-100 g estimate for 2S Li-Ion pack and UBEC."
+      }
+    },
+    "printed_frame": {
+      "value": 70.0,
+      "unit": "g",
+      "status": "estimated",
+      "provenance": {
+        "source": "docs/FRAME_DESIGN.md, tools/make_urdf.py",
+        "note": "Midpoint of 60-80 g estimate for printed frame parts."
+      }
+    },
+    "total_measured": {
+      "value": null,
+      "unit": "g",
+      "status": "unmeasured",
+      "provenance": {
+        "source": null,
+        "note": "Weigh assembled robot with 2S Li-Ion pack installed in Session 1 Section 3."
+      }
+    }
+  },
+  "power": {
+    "battery_type": {
+      "value": "2S Li-Ion",
+      "unit": "text",
+      "status": "confirmed",
+      "provenance": {
+        "source": "docs/FRAME_DESIGN.md, docs/SESSION1.md",
+        "recorded_at": "2026-12-05",
+        "note": "Owner in-stock 2S Li-Ion pack confirmed 2026-12-05; physical pack dimensions remain unmeasured until Session 1 Section 0."
+      }
+    },
+    "battery_nominal_voltage": {
+      "value": 7.4,
+      "unit": "V",
+      "status": "confirmed",
+      "provenance": {
+        "source": "docs/FRAME_DESIGN.md, docs/SESSION1.md",
+        "recorded_at": "2026-12-05",
+        "note": "Nominal voltage of confirmed 2S Li-Ion pack."
+      }
+    },
+    "servo_rail_regulator": {
+      "value": "UBEC (5-6 V)",
+      "unit": "text",
+      "status": "confirmed",
+      "provenance": {
+        "source": "docs/SESSION1.md, docs/BRINGUP.md",
+        "note": "Dedicated UBEC powers PCA9685 V+; never power servos from Nano 5 V pin or USB."
+      }
+    },
+    "ubec_model": {
+      "value": null,
+      "unit": "text",
+      "status": "unmeasured",
+      "provenance": {
+        "source": null,
+        "note": "Record UBEC model and current rating during Session 1 build (docs/BRINGUP.md)."
+      }
+    },
+    "servo_rail_min_voltage_under_load": {
+      "value": null,
+      "unit": "V",
+      "status": "unmeasured",
+      "provenance": {
+        "source": null,
+        "note": "Measure minimum PCA9685 V+ voltage during first stand in Session 1 Section 3 (docs/BRINGUP.md Stage C)."
+      }
+    }
+  },
+  "boards": {
+    "controller": {
+      "model": {
+        "value": "Arduino Nano (clone)",
+        "unit": "text",
+        "status": "confirmed",
+        "provenance": {
+          "source": "docs/SESSION1.md",
+          "recorded_at": "2026-12-02",
+          "note": "Ownership-confirmed per inventory ledger premise (10 units in stock)."
+        }
+      },
+      "usb_connector": {
+        "value": "mini-B",
+        "unit": "text",
+        "status": "confirmed",
+        "provenance": {
+          "source": "docs/SESSION1.md",
+          "recorded_at": "2026-12-05",
+          "note": "Confirmed by owner 2026-12-05."
+        }
+      },
+      "usb_serial_ic": {
+        "value": null,
+        "unit": "text",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Inspect underside of selected Nano clone in Session 1 Section 0 (CH340, CP2102, or FTDI)."
+        }
+      },
+      "bootloader_fqbn": {
+        "value": null,
+        "unit": "text",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Record working arduino-cli FQBN in Session 1 Section 1 (arduino:avr:nano or arduino:avr:nano:cpu=atmega328old)."
+        }
+      }
+    },
+    "pwm_driver": {
+      "model": {
+        "value": "PCA9685 16ch I2C",
+        "unit": "text",
+        "status": "confirmed",
+        "provenance": {
+          "source": "docs/SESSION1.md",
+          "recorded_at": "2026-12-02",
+          "note": "Ownership-confirmed per inventory ledger premise (2 units in stock)."
+        }
+      },
+      "i2c_address": {
+        "value": "0x40",
+        "unit": "hex",
+        "status": "default",
+        "provenance": {
+          "source": "software/firmware/quadruped_nano/quadruped_nano.ino",
+          "note": "Default PCA9685 address with A0-A5 open; verify via I2C scan in Session 1 Section 1."
+        }
+      },
+      "board_revision": {
+        "value": null,
+        "unit": "text",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Record PCA9685 silkscreen revision in Session 1 Section 0 (docs/BRINGUP.md)."
+        }
+      }
+    },
+    "imu": {
+      "model": {
+        "value": null,
+        "unit": "text",
+        "status": "unmeasured",
+        "provenance": {
+          "source": null,
+          "note": "Optional MPU-6050 deferred past Session 1 (docs/SESSION1.md, docs/POSTURE.md)."
+        }
+      }
+    }
+  }
+}

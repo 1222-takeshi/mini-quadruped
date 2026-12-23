@@ -25,6 +25,10 @@ hexapod robot from the author's graduate research.
   continuity, servo angle ranges, cycle continuity. Run with `make test`.
 - `software/firmware/` - Arduino Nano firmware skeleton sharing the gait
   parameters with the C++ reference.
+- `profile/mini_quadruped_profile.json` - versioned individual robot
+  profile v1 (measured geometry, per-leg servo calibration, mass, power,
+  and board inventory with provenance; validated by `tools/check_profile.py`,
+  documented in `docs/INDIVIDUAL_PROFILE.md`).
 - `docs/PLAN.md` - design plan. `ROADMAP.md` - development roadmap.
 - `CONTRIBUTING.md` - development process (roadmap -> issues -> TDD ->
   small PRs -> review -> merge).
