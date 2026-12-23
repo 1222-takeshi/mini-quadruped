@@ -1,0 +1,260 @@
+{
+  "schema": "session-plan",
+  "schema_version": 1,
+  "name": "session1_arrival_inspection",
+  "description": "SESSION1 Section 0 arrival inspection as a runnable plan: preflight, physical measurements keyed to the unmeasured geometry.measured slots of profile/mini_quadruped_profile.json, and serial ? and i checks. Dry-run is a rehearsal only: no physical field is ever satisfied by simulated values.",
+  "serial": {
+    "baud_rate": 9600,
+    "timeout_s": 1.0,
+    "read_boot_banner": true,
+    "boot_banner_pattern": "^cmds: n=neutral, c=center90,"
+  },
+  "required_fields": [
+    {
+      "key": "servo_body_l",
+      "description": "MG90S body length (mm), worst-of-three samples.",
+      "source": "physical_action"
+    },
+    {
+      "key": "servo_body_w",
+      "description": "MG90S body width (mm), worst-of-three samples.",
+      "source": "physical_action"
+    },
+    {
+      "key": "servo_body_h",
+      "description": "MG90S body height (mm), worst-of-three samples.",
+      "source": "physical_action"
+    },
+    {
+      "key": "flange_hole_spacing",
+      "description": "MG90S mounting flange hole spacing (mm).",
+      "source": "physical_action"
+    },
+    {
+      "key": "flange_hole_diameter",
+      "description": "MG90S mounting flange hole diameter (mm).",
+      "source": "physical_action"
+    },
+    {
+      "key": "horn_hole_pitch_diameter",
+      "description": "Shipped MG90S horn hole pitch-circle diameter (mm).",
+      "source": "physical_action"
+    },
+    {
+      "key": "servo_plug_height",
+      "description": "Servo connector height when fitted on the PCA9685 header (mm).",
+      "source": "physical_action"
+    },
+    {
+      "key": "battery_l",
+      "description": "2S Li-Ion pack length (mm).",
+      "source": "physical_action"
+    },
+    {
+      "key": "battery_w",
+      "description": "2S Li-Ion pack width (mm).",
+      "source": "physical_action"
+    },
+    {
+      "key": "battery_h",
+      "description": "2S Li-Ion pack height (mm).",
+      "source": "physical_action"
+    },
+    {
+      "key": "pca9685_l",
+      "description": "PCA9685 board length (mm).",
+      "source": "physical_action"
+    },
+    {
+      "key": "pca9685_w",
+      "description": "PCA9685 board width (mm).",
+      "source": "physical_action"
+    },
+    {
+      "key": "nano_l",
+      "description": "Arduino Nano clone board length (mm).",
+      "source": "physical_action"
+    },
+    {
+      "key": "nano_w",
+      "description": "Arduino Nano clone board width (mm).",
+      "source": "physical_action"
+    },
+    {
+      "key": "servo_count_ok",
+      "description": "Operator note: 10 MG90S units arrived with horns and screws for all units (yes/no).",
+      "source": "operator_note"
+    },
+    {
+      "key": "servo_health_ok",
+      "description": "Operator note: every MG90S swept smoothly on a servo tester, no dead unit, grinding, or stall buzz (yes/no).",
+      "source": "operator_note"
+    },
+    {
+      "key": "pca9685_boot_status",
+      "description": "PCA9685 startup probe result reported by `i` (present/absent).",
+      "source": "serial_capture"
+    },
+    {
+      "key": "pca9685_write_failures",
+      "description": "PCA9685 write_failures counter reported by `i`.",
+      "source": "serial_capture"
+    }
+  ],
+  "stages": [
+    {
+      "id": "preflight",
+      "type": "preflight",
+      "title": "Pre-session artifact validation",
+      "checks": [
+        "profile_validity",
+        "dynamics_inputs_validity",
+        "firmware_compile_size_record"
+      ]
+    },
+    {
+      "id": "servo_count_health",
+      "type": "physical_pause",
+      "title": "MG90S count and health (SESSION1 Section 0)",
+      "instruction": "Count the MG90S units (expect 10: 8 active + 2 spares) and confirm horns and screws for all. Sweep each unit on the servo tester over its full range; confirm smooth motion, no dead unit, no grinding, no continuous stall buzz. Label units 1-8 and S1-S2. Stop and log on Issue #38 if fewer than 8 healthy units.",
+      "safety_confirmation": "Confirm the battery is disconnected and no servo rail is powered, and it is safe to handle the parts.",
+      "captures": [
+        {
+          "key": "servo_count_ok",
+          "prompt": "10 MG90S arrived with horns and screws for all (yes/no, leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "servo_health_ok",
+          "prompt": "All MG90S swept healthy on the servo tester (yes/no, leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "servo_body_dimensions",
+      "type": "physical_pause",
+      "title": "MG90S body dimensions, worst of three",
+      "instruction": "With calipers, measure body length, width and height of 3 MG90S samples. Record the largest value seen for each dimension (worst case).",
+      "safety_confirmation": "Confirm the battery is disconnected and no servo rail is powered, and it is safe to handle the parts.",
+      "captures": [
+        {
+          "key": "servo_body_l",
+          "prompt": "Servo body length in mm, largest (worst-of-three) reading across 3 MG90S samples (leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "servo_body_w",
+          "prompt": "Servo body width in mm, largest (worst-of-three) reading across 3 MG90S samples (leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "servo_body_h",
+          "prompt": "Servo body height in mm, largest (worst-of-three) reading across 3 MG90S samples (leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "servo_flange_horn_spline",
+      "type": "physical_pause",
+      "title": "Flange, horn and plug measurements",
+      "instruction": "Measure the mounting flange hole spacing and diameter, the shipped horn hole pitch-circle diameter, and the height of a servo connector fitted on the PCA9685 header.",
+      "safety_confirmation": "Confirm the battery is disconnected and no servo rail is powered, and it is safe to handle the parts.",
+      "captures": [
+        {
+          "key": "flange_hole_spacing",
+          "prompt": "Flange hole spacing in mm (centre to centre) (leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "flange_hole_diameter",
+          "prompt": "Flange hole diameter in mm (leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "horn_hole_pitch_diameter",
+          "prompt": "Horn hole pitch circle diameter in mm (leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "servo_plug_height",
+          "prompt": "Fitted servo plug height in mm (leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "battery_dimensions",
+      "type": "physical_pause",
+      "title": "2S Li-Ion battery pack dimensions",
+      "instruction": "Measure the pack length, width and height with calipers. Stop and disconnect if the pack smells, is hot, or is swollen or damaged.",
+      "safety_confirmation": "Confirm the battery is disconnected and no servo rail is powered, and it is safe to handle the parts.",
+      "captures": [
+        {
+          "key": "battery_l",
+          "prompt": "Battery pack length in mm (leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "battery_w",
+          "prompt": "Battery pack width in mm (leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "battery_h",
+          "prompt": "Battery pack height in mm (leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "pca9685_nano_dimensions",
+      "type": "physical_pause",
+      "title": "PCA9685 and Nano board checks",
+      "instruction": "Inspect the PCA9685 (headers, V+ terminal, solder joints, A0-A5 pads open) and measure its length and width. Measure the Nano clone length and width.",
+      "safety_confirmation": "Confirm the battery is disconnected and no servo rail is powered, and it is safe to handle the parts.",
+      "captures": [
+        {
+          "key": "pca9685_l",
+          "prompt": "PCA9685 board length in mm (leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "pca9685_w",
+          "prompt": "PCA9685 board width in mm (leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "nano_l",
+          "prompt": "Nano board length in mm (leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "nano_w",
+          "prompt": "Nano board width in mm (leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "serial_arrival_checks",
+      "type": "serial_commands",
+      "title": "Nano help and PCA9685 status (dry-run against mock)",
+      "steps": [
+        {
+          "id": "help_banner",
+          "command": "?",
+          "expected_pattern": "^cmds: n=neutral, c=center90,",
+          "description": "Verify Nano firmware command help reply."
+        },
+        {
+          "id": "pca_status",
+          "command": "i",
+          "expected_pattern": "^pca9685 boot=(?P<pca9685_boot_status>present|absent) write_failures=(?P<pca9685_write_failures>[0-9]+) last_channel=(-1|[0-7])$",
+          "description": "Read latched PCA9685 status."
+        }
+      ]
+    }
+  ]
+}
