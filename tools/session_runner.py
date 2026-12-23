@@ -539,16 +539,15 @@ class RecordedSerialTransport:
         written = self._port.write(payload)
         if written is not None and written != len(payload):
             raise OSError(f"short serial write ({written}/{len(payload)} bytes)")
+        reply: str | None = None
         try:
             if hasattr(self._port, "flush"):
                 self._port.flush()
             raw = self._port.readline()
-        except Exception:
-            self._writer.record(command=command, reply=None)
-            raise
-        reply = raw.decode("latin-1").rstrip("\r\n") if raw.endswith(b"\n") else None
-        self._writer.record(command=command, reply=reply)
-        return raw
+            reply = raw.decode("latin-1").rstrip("\r\n") if raw.endswith(b"\n") else None
+            return raw
+        finally:
+            self._writer.record(command=command, reply=reply)
 
     def close(self) -> None:
         if hasattr(self._port, "close"):

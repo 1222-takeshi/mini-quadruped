@@ -814,6 +814,68 @@ class SerialErrorAndGuardedRealPathTest(unittest.TestCase):
             )
             self.assertEqual(replay_res.returncode, 0, replay_res.stderr)
 
+    def test_real_mode_logs_sent_command_with_absent_reply_when_readline_interrupted(self):
+        """A KeyboardInterrupt during readline() after write() still logs the sent command."""
+
+        class InterruptReadAfterWritePort:
+            def __init__(self) -> None:
+                self._inner = mock.MockNano(timeout=0)
+                self._writes = 0
+                self.closed = False
+
+            def write(self, data: bytes) -> int:
+                self._writes += 1
+                return self._inner.write(data)
+
+            def flush(self) -> None:
+                pass
+
+            def readline(self) -> bytes:
+                # Allow boot banner (_writes == 0) and first command '?' (_writes == 1),
+                # then interrupt while waiting for the reply to second command 'i' (_writes == 2).
+                if self._writes == 2:
+                    raise KeyboardInterrupt("simulated Ctrl-C during serial readline")
+                return self._inner.readline()
+
+            def close(self) -> None:
+                self.closed = True
+                self._inner.close()
+
+        plan = sr.load_plan(SAMPLE_PLAN)
+        answers = iter(["yes", "5.10"])
+        port_stub = InterruptReadAfterWritePort()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "read_interrupt"
+            with self.assertRaises(KeyboardInterrupt):
+                sr.run_session(
+                    plan,
+                    output_dir=out_dir,
+                    dry_run=False,
+                    port="/dev/ttyFAKE_READ_SIGINT",
+                    i_understand_real_hardware=True,
+                    serial_opener=lambda *_a: port_stub,
+                    input_fn=lambda _prompt: next(answers),
+                    out=lambda _msg: None,
+                )
+
+            self.assertTrue(port_stub.closed)
+            hils_path = out_dir / "hils_log.jsonl"
+            self.assertTrue(hils_path.is_file())
+            records = hlog.load_log(hils_path)
+            self.assertEqual(hlog.replay_commands(records), ["?", "i"])
+            last = records[-1]
+            self.assertEqual(last["source"], "hardware")
+            self.assertEqual(last["command"], "i")
+            self.assertNotIn("reply", last)
+
+            replay_res = subprocess.run(
+                [sys.executable, str(REPLAY), str(hils_path), "--check"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(replay_res.returncode, 0, replay_res.stderr)
+
 
 class PlanValidationTest(unittest.TestCase):
     def test_rejects_invalid_plan_variants(self):
