@@ -176,3 +176,6 @@ jobs:
 
       - name: Test dynamics input validator
         run: python3 tools/test_check_dynamics_inputs.py
+
+      - name: Test dynamics scenario runner
+        run: python3 tools/test_dynamics_scenario_runner.py
