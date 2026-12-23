@@ -164,7 +164,135 @@ class TestIndividualProfileV1(unittest.TestCase):
         }
         errors = pl.validate_profile(p)
         self.assertTrue(errors)
-        self.assertTrue(any("measured geometry slot" in e for e in errors), errors)
+        self.assertTrue(any("not allowed for this field" in e for e in errors), errors)
+
+    def test_rejects_estimated_guesses_in_physical_measurement_fields(self) -> None:
+        # Servo safe limit marked estimated with guess provenance
+        p1 = copy.deepcopy(self.profile)
+        p1["servos"]["legs"]["FL"]["hip"]["range_max"] = {
+            "value": 150.0,
+            "unit": "deg",
+            "status": "estimated",
+            "provenance": {"source": "guess", "note": "guess"},
+        }
+        err1 = pl.validate_profile(p1)
+        self.assertTrue(
+            any("servos.legs.FL.hip.range_max.status" in e for e in err1), err1
+        )
+
+        # mass.total_measured marked estimated with guess provenance
+        p2 = copy.deepcopy(self.profile)
+        p2["mass"]["total_measured"] = {
+            "value": 320.0,
+            "unit": "g",
+            "status": "estimated",
+            "provenance": {"source": "guess", "note": "guess"},
+        }
+        err2 = pl.validate_profile(p2)
+        self.assertTrue(any("mass.total_measured.status" in e for e in err2), err2)
+
+        # power.servo_rail_min_voltage_under_load marked estimated
+        p3 = copy.deepcopy(self.profile)
+        p3["power"]["servo_rail_min_voltage_under_load"] = {
+            "value": 5.0,
+            "unit": "V",
+            "status": "estimated",
+            "provenance": {"source": "guess", "note": "guess"},
+        }
+        err3 = pl.validate_profile(p3)
+        self.assertTrue(
+            any("power.servo_rail_min_voltage_under_load.status" in e for e in err3),
+            err3,
+        )
+
+    def test_enforces_units_per_field_and_blocks_inch_cad_export(self) -> None:
+        p = copy.deepcopy(self.profile)
+        p["geometry"]["measured"]["servo_body_l"] = {
+            "value": 12.0,
+            "unit": "in",
+            "status": "measured",
+            "provenance": {
+                "source": "Session 1 Section 0 bench log",
+                "recorded_at": "2026-12-24",
+                "note": "Measured with imperial caliper.",
+            },
+        }
+        errors = pl.validate_profile(p)
+        self.assertTrue(
+            any("geometry.measured.servo_body_l.unit" in e and "'mm'" in e for e in errors),
+            errors,
+        )
+        with self.assertRaises(ValueError):
+            pl.export_cad_measurements(p)
+
+        # Wrong unit on servo angle and mass
+        p2 = copy.deepcopy(self.profile)
+        p2["servos"]["legs"]["FL"]["knee"]["offset"]["unit"] = "rad"
+        p2["mass"]["total_estimated"]["unit"] = "kg"
+        err2 = pl.validate_profile(p2)
+        self.assertTrue(any("FL.knee.offset.unit" in e for e in err2), err2)
+        self.assertTrue(any("mass.total_estimated.unit" in e for e in err2), err2)
+
+    def test_enforces_knee_offset_default_or_measured_status(self) -> None:
+        # Clearing knee offset to unmeasured/null must fail validation
+        p1 = copy.deepcopy(self.profile)
+        p1["servos"]["legs"]["FL"]["knee"]["offset"] = {
+            "value": None,
+            "unit": "deg",
+            "status": "unmeasured",
+            "provenance": {"source": None, "note": "Cleared."},
+        }
+        err1 = pl.validate_profile(p1)
+        self.assertTrue(any("FL.knee.offset.status" in e for e in err1), err1)
+
+        # Marking knee offset as estimated must fail validation
+        p2 = copy.deepcopy(self.profile)
+        p2["servos"]["legs"]["FL"]["knee"]["offset"] = {
+            "value": -25.0,
+            "unit": "deg",
+            "status": "estimated",
+            "provenance": {"source": "bench", "note": "rough number"},
+        }
+        err2 = pl.validate_profile(p2)
+        self.assertTrue(any("FL.knee.offset.status" in e for e in err2), err2)
+
+    def test_malformed_profiles_return_field_errors_without_crashing(self) -> None:
+        # JSON array in status must produce a field error, not TypeError
+        p_arr = copy.deepcopy(self.profile)
+        p_arr["geometry"]["defaults"]["hip_x"]["status"] = ["default"]
+        err_arr = pl.validate_profile(p_arr)
+        self.assertTrue(
+            any("geometry.defaults.hip_x.status" in e for e in err_arr), err_arr
+        )
+
+        # Required geometry default set to unmeasured with null must not hit float(None)
+        p_null = copy.deepcopy(self.profile)
+        p_null["geometry"]["defaults"]["hip_x"] = {
+            "value": None,
+            "unit": "mm",
+            "status": "unmeasured",
+            "provenance": {"source": None, "note": "Cleared."},
+        }
+        err_null = pl.validate_profile(p_null)
+        self.assertTrue(
+            any("geometry.defaults.hip_x.status" in e for e in err_null), err_null
+        )
+
+        # Both malformed cases must return exit code 1 via CLI without crashing
+        for label, bad in (("array_status", p_arr), ("null_geo_default", p_null)):
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / f"{label}.json"
+                    path.write_text(json.dumps(bad), encoding="utf-8")
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = cp.main(["--profile", str(path)])
+                    self.assertEqual(rc, 1)
+                    self.assertIn("geometry.defaults.hip_x", buf.getvalue())
+
+        # Direct helper call raises descriptive ValueError rather than TypeError
+        with self.assertRaises(ValueError):
+            pl.get_geometry_defaults(p_null)
 
     def test_accepts_valid_measured_entries_and_exports_cad_dict(self) -> None:
         p = copy.deepcopy(self.profile)
@@ -358,6 +486,78 @@ class TestIndividualProfileV1(unittest.TestCase):
         results = cp.check_profile_consistency(calibrated)
         failures = [msg for ok, msg in results if not ok]
         self.assertEqual(failures, [], f"unexpected failures: {failures}")
+
+    def _run_consistency_with_modified_firmware(
+        self, replacement: str
+    ) -> list[tuple[bool, str]]:
+        fw_text = cp.FIRMWARE_PATH.read_text(encoding="utf-8")
+        target = "const float KNEE_OFFSET[4] = {-25.0, -25.0, -25.0, -25.0};"
+        self.assertIn(target, fw_text)
+        modified = fw_text.replace(target, replacement, 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            fw_path = Path(tmp) / "quadruped_nano.ino"
+            fw_path.write_text(modified, encoding="utf-8")
+            return cp.check_profile_consistency(self.profile, firmware_path=fw_path)
+
+    def test_consistency_check_rejects_knee_offset_expressions(self) -> None:
+        cases = (
+            ("scalar_expr", "const float KNEE_OFFSET = -25.0 + 5.0;"),
+            (
+                "array_expr",
+                "const float KNEE_OFFSET[4] = {-25.0 + 5.0, -25.0, -25.0, -25.0};",
+            ),
+            ("incomplete_array", "const float KNEE_OFFSET[4] = {-25.0, -25.0};"),
+            ("missing_decl", "// const float KNEE_OFFSET[4] = {-25.0, -25.0, -25.0, -25.0};"),
+            (
+                "duplicate_decl",
+                "const float KNEE_OFFSET = -25.0;\nconst float KNEE_OFFSET = -20.0;",
+            ),
+        )
+        for label, decl in cases:
+            with self.subTest(case=label):
+                results = self._run_consistency_with_modified_firmware(decl)
+                failures = [msg for ok, msg in results if not ok]
+                self.assertTrue(
+                    any("KNEE_OFFSET" in msg for msg in failures),
+                    f"expected KNEE_OFFSET failure for {label}, got {failures}",
+                )
+
+    def test_consistency_check_ignores_commented_knee_offset_declarations(self) -> None:
+        cases = (
+            (
+                "line_comment_then_scalar",
+                "// const float KNEE_OFFSET = -25.0;\nconst float KNEE_OFFSET = -20.0;",
+            ),
+            (
+                "block_comment_then_array",
+                "/* const float KNEE_OFFSET[4] = {-25.0, -25.0, -25.0, -25.0}; */\n"
+                "const float KNEE_OFFSET[4] = {-20.0, -20.0, -20.0, -20.0};",
+            ),
+        )
+        for label, decl in cases:
+            with self.subTest(case=label):
+                results = self._run_consistency_with_modified_firmware(decl)
+                failures = [msg for ok, msg in results if not ok]
+                self.assertTrue(
+                    any("knee.offset" in msg and "-20" in msg for msg in failures),
+                    f"expected -20 drift failure for {label}, got {failures}",
+                )
+
+    def test_consistency_check_fails_when_knee_default_is_null(self) -> None:
+        for status, source in (("unmeasured", None), ("default", "firmware")):
+            with self.subTest(status=status):
+                cleared = copy.deepcopy(self.profile)
+                cleared["servos"]["legs"]["FL"]["knee"]["offset"] = {
+                    "value": None,
+                    "unit": "deg",
+                    "status": status,
+                    "provenance": {"source": source, "note": "Cleared knee offset."},
+                }
+                results = cp.check_profile_consistency(cleared)
+                failures = [msg for ok, msg in results if not ok]
+                self.assertTrue(
+                    any("FL.knee.offset" in msg for msg in failures), failures
+                )
 
     def test_cli_returns_nonzero_on_invalid_profile(self) -> None:
         bad = copy.deepcopy(self.profile)

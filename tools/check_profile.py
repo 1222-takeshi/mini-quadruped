@@ -6,8 +6,8 @@ From the repository root, run:
     python3 tools/check_profile.py --profile path/to/profile.json
 
 Checks:
-  1. Profile JSON passes schema, status, and provenance validation (rejects
-     invented measured values lacking a real source note).
+  1. Profile JSON passes schema, status, unit, and provenance validation
+     (rejects invented measured values lacking a real source note).
   2. Profile geometry defaults match cad/make_parts.py, cad/assembly_check.py,
      software/leg_ik.hpp, and software/gait.hpp.
   3. Profile servo defaults, PCA9685 channels, I2C address, and default knee
@@ -42,9 +42,155 @@ FIRMWARE_PATH = (
 )
 MAKE_URDF_PATH = REPO_ROOT / "tools" / "make_urdf.py"
 
+_C_COMMENT_RE = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/',
+    re.DOTALL,
+)
+_FLOAT_LITERAL_RE = re.compile(
+    r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[fF]?$"
+)
+_INT_LITERAL_RE = re.compile(r"^[+-]?\d+[uUlL]*$")
+
+
+def strip_c_comments(text: str) -> str:
+    """Remove C/C++ // and /* */ comments while preserving string literals."""
+    def _replace(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        if tok[0] in ('"', "'"):
+            return tok
+        newlines = tok.count("\n")
+        return "\n" * newlines if newlines else " "
+
+    return _C_COMMENT_RE.sub(_replace, text)
+
+
+def _parse_float_literal(raw: str) -> float | None:
+    token = raw.strip()
+    if not _FLOAT_LITERAL_RE.match(token):
+        return None
+    if token[-1] in ("f", "F"):
+        token = token[:-1]
+    val = float(token)
+    return val if math.isfinite(val) else None
+
+
+def _parse_int_literal(raw: str) -> int | None:
+    token = raw.strip()
+    if not _INT_LITERAL_RE.match(token):
+        return None
+    return int(token.rstrip("uUlL"))
+
+
+def _parse_braced_literals(
+    rhs: str, expected_len: int, label: str, *, integer: bool = False
+) -> tuple[list[Any] | None, str | None]:
+    stripped = rhs.strip()
+    if not (stripped.startswith("{") and stripped.endswith("}")):
+        return None, f"unsupported {label} initializer (expected brace list): {stripped!r}"
+    inner = stripped[1:-1]
+    if "{" in inner or "}" in inner:
+        return None, f"unsupported nested brace expression in {label}: {stripped!r}"
+    parts = [p.strip() for p in inner.split(",")]
+    if len(parts) != expected_len or any(not p for p in parts):
+        return (
+            None,
+            f"incomplete {label} declaration: expected {expected_len} literal values, got {stripped!r}",
+        )
+    parser = _parse_int_literal if integer else _parse_float_literal
+    parsed: list[Any] = []
+    for part in parts:
+        val = parser(part)
+        if val is None:
+            return None, f"unsupported non-literal value in {label}: {part!r}"
+        parsed.append(val)
+    return parsed, None
+
+
+def _extract_scalar_decl(
+    clean_text: str,
+    decl_prefix: str,
+    name: str,
+    label: str,
+    *,
+    integer: bool = False,
+) -> tuple[float | int | None, str | None]:
+    pattern = rf"\b{decl_prefix}\s+{re.escape(name)}\s*=\s*([^;]*);"
+    matches = list(re.finditer(pattern, clean_text))
+    if not matches:
+        return None, f"missing or incomplete active {label} declaration"
+    if len(matches) > 1:
+        return None, f"multiple active {label} declarations ({len(matches)} found)"
+    rhs = matches[0].group(1).strip()
+    val = _parse_int_literal(rhs) if integer else _parse_float_literal(rhs)
+    if val is None:
+        return None, f"unsupported non-literal {label} declaration: {rhs!r}"
+    return val, None
+
+
+def _extract_array_decl(
+    clean_text: str,
+    decl_prefix: str,
+    name: str,
+    expected_len: int,
+    label: str,
+    *,
+    integer: bool = False,
+    allow_brackets: bool = True,
+) -> tuple[list[Any] | None, str | None]:
+    bracket = r"(?:\s*\[\s*([^\]]*)\s*\])?" if allow_brackets else ""
+    pattern = rf"\b{decl_prefix}\s+{re.escape(name)}{bracket}\s*=\s*([^;]*);"
+    matches = list(re.finditer(pattern, clean_text))
+    if not matches:
+        return None, f"missing or incomplete active {label} declaration"
+    if len(matches) > 1:
+        return None, f"multiple active {label} declarations ({len(matches)} found)"
+    if allow_brackets:
+        arr_size = matches[0].group(1)
+        rhs = matches[0].group(2)
+        if arr_size is None:
+            return None, f"unsupported non-array {label} declaration"
+        size_str = arr_size.strip()
+        if size_str and size_str != str(expected_len):
+            return (
+                None,
+                f"unexpected array size for {label}: [{size_str}] (expected {expected_len})",
+            )
+    else:
+        rhs = matches[0].group(1)
+    return _parse_braced_literals(rhs, expected_len, label, integer=integer)
+
+
+def parse_firmware_knee_offsets(
+    fw_text: str,
+) -> tuple[list[float] | None, str | None]:
+    """Parse active, complete literal KNEE_OFFSET (scalar or 4-element array)."""
+    clean = strip_c_comments(fw_text)
+    pattern = r"\bconst\s+float\s+KNEE_OFFSET\s*(?:\[\s*([^\]]*)\s*\])?\s*=\s*([^;]*);"
+    matches = list(re.finditer(pattern, clean))
+    if not matches:
+        return None, "missing or incomplete active KNEE_OFFSET declaration"
+    if len(matches) > 1:
+        return None, f"multiple active KNEE_OFFSET declarations ({len(matches)} found)"
+
+    arr_size, rhs = matches[0].group(1), matches[0].group(2)
+    if arr_size is not None:
+        size_str = arr_size.strip()
+        if size_str and size_str != "4":
+            return None, f"unexpected array size for KNEE_OFFSET: [{size_str}] (expected 4)"
+        return _parse_braced_literals(rhs, 4, "firmware KNEE_OFFSET")
+
+    scalar = _parse_float_literal(rhs)
+    if scalar is None:
+        return None, f"unsupported non-literal firmware KNEE_OFFSET declaration: {rhs.strip()!r}"
+    return [scalar] * 4, None
+
 
 def _eval_numeric_node(node: ast.AST) -> float | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+    if (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, (int, float))
+        and not isinstance(node.value, bool)
+    ):
         return float(node.value)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
         inner = _eval_numeric_node(node.operand)
@@ -77,27 +223,6 @@ def parse_python_numeric_constants(path: Path) -> dict[str, float]:
     return constants
 
 
-def _parse_regex_float(text: str, pattern: str, label: str) -> float:
-    m = re.search(pattern, text)
-    if not m:
-        raise ValueError(f"could not find {label}")
-    return float(m.group(1))
-
-
-def _parse_regex_int_list(text: str, pattern: str, label: str) -> list[int]:
-    m = re.search(pattern, text)
-    if not m:
-        raise ValueError(f"could not find {label}")
-    return [int(v.strip()) for v in m.group(1).split(",")]
-
-
-def _parse_regex_float_list(text: str, pattern: str, label: str) -> list[float]:
-    m = re.search(pattern, text)
-    if not m:
-        raise ValueError(f"could not find {label}")
-    return [float(v.strip()) for v in m.group(1).split(",")]
-
-
 def check_profile_consistency(
     profile: dict[str, Any],
     *,
@@ -114,178 +239,306 @@ def check_profile_consistency(
     def record(ok: bool, message: str) -> None:
         results.append((ok, message))
 
-    # 1. Profile schema + provenance validation
+    def compare_scalar(
+        label: str,
+        prof_val: float,
+        source_label: str,
+        src_val: float | int | None,
+        src_err: str | None,
+        *,
+        abs_tol: float = 1e-6,
+    ) -> None:
+        if src_err is not None or src_val is None:
+            record(False, f"{label} ({prof_val:g}) vs {source_label}: {src_err or 'missing'}")
+            return
+        record(
+            math.isclose(prof_val, float(src_val), abs_tol=abs_tol),
+            f"{label} ({prof_val:g}) == {source_label} ({float(src_val):g})",
+        )
+
+    # 1. Profile schema + unit + status + provenance validation
     val_errors = pl.validate_profile(profile)
     if val_errors:
         for err in val_errors:
             record(False, f"validation: {err}")
         return results
-    record(True, "profile schema and provenance validation")
+    record(True, "profile schema, unit, status, and provenance validation")
 
-    # 2. CAD make_parts.py constants
-    mp_consts = parse_python_numeric_constants(make_parts_path)
+    # 2. CAD make_parts.py and assembly_check.py constants
     geo_defaults = pl.get_geometry_defaults(profile)
-    cad_map = {
-        "upper_link_l1": "L1",
-        "lower_link_l2": "L2",
-        "hip_x": "HIP_X",
-        "hip_y": "HIP_Y",
-        "deck_l": "DECK_L",
-        "deck_w": "DECK_W",
-        "deck_t": "DECK_T",
-        "deck_gap": "DECK_GAP",
-    }
-    for prof_key, cad_key in cad_map.items():
+    mp_consts = parse_python_numeric_constants(make_parts_path)
+    for prof_key, cad_key in (
+        ("upper_link_l1", "L1"),
+        ("lower_link_l2", "L2"),
+        ("hip_x", "HIP_X"),
+        ("hip_y", "HIP_Y"),
+        ("deck_l", "DECK_L"),
+        ("deck_w", "DECK_W"),
+        ("deck_t", "DECK_T"),
+        ("deck_gap", "DECK_GAP"),
+    ):
         cad_val = mp_consts.get(cad_key)
-        prof_val = geo_defaults[prof_key]
-        ok = cad_val is not None and math.isclose(prof_val, cad_val, abs_tol=1e-6)
-        record(
-            ok,
-            f"geometry.defaults.{prof_key} ({prof_val:g}) == "
-            f"cad/make_parts.py:{cad_key} ({cad_val})",
+        compare_scalar(
+            f"geometry.defaults.{prof_key}",
+            geo_defaults[prof_key],
+            f"cad/make_parts.py:{cad_key}",
+            cad_val,
+            None if cad_val is not None else f"missing {cad_key}",
         )
 
-    # 3. CAD assembly_check.py constants
     asm_consts = parse_python_numeric_constants(assembly_check_path)
-    asm_map = {
-        "hip_z": "HIP_Z",
-        "link_y_offset": "LINK_Y_OFF",
-        "hip_height": "HIP_H",
-    }
-    for prof_key, asm_key in asm_map.items():
+    for prof_key, asm_key in (
+        ("hip_z", "HIP_Z"),
+        ("link_y_offset", "LINK_Y_OFF"),
+        ("hip_height", "HIP_H"),
+    ):
         asm_val = asm_consts.get(asm_key)
-        prof_val = geo_defaults[prof_key]
-        ok = asm_val is not None and math.isclose(prof_val, asm_val, abs_tol=1e-6)
-        record(
-            ok,
-            f"geometry.defaults.{prof_key} ({prof_val:g}) == "
-            f"cad/assembly_check.py:{asm_key} ({asm_val})",
+        compare_scalar(
+            f"geometry.defaults.{prof_key}",
+            geo_defaults[prof_key],
+            f"cad/assembly_check.py:{asm_key}",
+            asm_val,
+            None if asm_val is not None else f"missing {asm_key}",
         )
 
-    # 4. C++ headers (leg_ik.hpp / gait.hpp)
-    leg_ik_text = leg_ik_path.read_text(encoding="utf-8")
-    gait_text = gait_hpp_path.read_text(encoding="utf-8")
-    cpp_l1 = _parse_regex_float(leg_ik_text, r"\bdouble\s+l1\s*=\s*(-?[\d.]+)", "leg_ik.hpp l1")
-    cpp_l2 = _parse_regex_float(leg_ik_text, r"\bdouble\s+l2\s*=\s*(-?[\d.]+)", "leg_ik.hpp l2")
-    cpp_hip_h = _parse_regex_float(gait_text, r"\bdouble\s+hip_height\s*=\s*(-?[\d.]+)", "gait.hpp hip_height")
-    cpp_center = _parse_regex_float(gait_text, r"\bdouble\s+servo_center\s*=\s*(-?[\d.]+)", "gait.hpp servo_center")
-    cpp_knee_off = _parse_regex_float_list(gait_text, r"knee_offset\s*=\s*\{([^}]+)\}", "gait.hpp knee_offset")
+    # 3. C++ headers (leg_ik.hpp / gait.hpp)
+    leg_ik_clean = strip_c_comments(leg_ik_path.read_text(encoding="utf-8"))
+    gait_clean = strip_c_comments(gait_hpp_path.read_text(encoding="utf-8"))
 
-    record(
-        math.isclose(geo_defaults["upper_link_l1"], cpp_l1, abs_tol=1e-6),
-        f"geometry.defaults.upper_link_l1 ({geo_defaults['upper_link_l1']:g}) == software/leg_ik.hpp:l1 ({cpp_l1:g})",
+    cpp_l1, cpp_l1_err = _extract_scalar_decl(leg_ik_clean, r"double", "l1", "leg_ik.hpp l1")
+    cpp_l2, cpp_l2_err = _extract_scalar_decl(leg_ik_clean, r"double", "l2", "leg_ik.hpp l2")
+    cpp_hip_h, cpp_hip_h_err = _extract_scalar_decl(
+        gait_clean, r"double", "hip_height", "gait.hpp hip_height"
     )
-    record(
-        math.isclose(geo_defaults["lower_link_l2"], cpp_l2, abs_tol=1e-6),
-        f"geometry.defaults.lower_link_l2 ({geo_defaults['lower_link_l2']:g}) == software/leg_ik.hpp:l2 ({cpp_l2:g})",
+    cpp_center, cpp_center_err = _extract_scalar_decl(
+        gait_clean, r"double", "servo_center", "gait.hpp servo_center"
     )
-    record(
-        math.isclose(geo_defaults["hip_height"], cpp_hip_h, abs_tol=1e-6),
-        f"geometry.defaults.hip_height ({geo_defaults['hip_height']:g}) == software/gait.hpp:hip_height ({cpp_hip_h:g})",
+    cpp_knee_off, cpp_knee_err = _extract_array_decl(
+        gait_clean,
+        r"std::array<\s*double\s*,\s*(?:kLegCount|4)\s*>",
+        "knee_offset",
+        4,
+        "gait.hpp knee_offset",
+        allow_brackets=False,
     )
 
-    # 5. Firmware (quadruped_nano.ino)
-    fw_text = firmware_path.read_text(encoding="utf-8")
-    fw_l1 = _parse_regex_float(fw_text, r"const\s+float\s+L1\s*=\s*(-?[\d.]+)", "firmware L1")
-    fw_l2 = _parse_regex_float(fw_text, r"const\s+float\s+L2\s*=\s*(-?[\d.]+)", "firmware L2")
-    fw_hip_h = _parse_regex_float(fw_text, r"const\s+float\s+HIP_HEIGHT\s*=\s*(-?[\d.]+)", "firmware HIP_HEIGHT")
-    fw_center = _parse_regex_float(fw_text, r"const\s+float\s+SERVO_CENTER\s*=\s*(-?[\d.]+)", "firmware SERVO_CENTER")
-    fw_pwm_freq = _parse_regex_float(fw_text, r"const\s+int\s+PWM_FREQ\s*=\s*(-?[\d.]+)", "firmware PWM_FREQ")
-    fw_pulse_min = _parse_regex_float(fw_text, r"const\s+int\s+PULSE_MIN_US\s*=\s*(-?[\d.]+)", "firmware PULSE_MIN_US")
-    fw_pulse_max = _parse_regex_float(fw_text, r"const\s+int\s+PULSE_MAX_US\s*=\s*(-?[\d.]+)", "firmware PULSE_MAX_US")
-    fw_ch_hip = _parse_regex_int_list(fw_text, r"const\s+int\s+CH_HIP\[4\]\s*=\s*\{([^}]+)\}", "firmware CH_HIP")
-    fw_ch_knee = _parse_regex_int_list(fw_text, r"const\s+int\s+CH_KNEE\[4\]\s*=\s*\{([^}]+)\}", "firmware CH_KNEE")
+    compare_scalar(
+        "geometry.defaults.upper_link_l1",
+        geo_defaults["upper_link_l1"],
+        "software/leg_ik.hpp:l1",
+        cpp_l1,
+        cpp_l1_err,
+    )
+    compare_scalar(
+        "geometry.defaults.lower_link_l2",
+        geo_defaults["lower_link_l2"],
+        "software/leg_ik.hpp:l2",
+        cpp_l2,
+        cpp_l2_err,
+    )
+    compare_scalar(
+        "geometry.defaults.hip_height",
+        geo_defaults["hip_height"],
+        "software/gait.hpp:hip_height",
+        cpp_hip_h,
+        cpp_hip_h_err,
+    )
 
-    # Support either scalar KNEE_OFFSET or a future 4-element KNEE_OFFSET[4] array
-    m_arr = re.search(r"const\s+float\s+KNEE_OFFSET\[4\]\s*=\s*\{([^}]+)\}", fw_text)
-    if m_arr:
-        fw_knee_offsets = [float(v.strip()) for v in m_arr.group(1).split(",")]
+    # 4. Firmware (quadruped_nano.ino)
+    fw_raw = firmware_path.read_text(encoding="utf-8")
+    fw_clean = strip_c_comments(fw_raw)
+
+    fw_l1, fw_l1_err = _extract_scalar_decl(fw_clean, r"const\s+float", "L1", "firmware L1")
+    fw_l2, fw_l2_err = _extract_scalar_decl(fw_clean, r"const\s+float", "L2", "firmware L2")
+    fw_hip_h, fw_hip_h_err = _extract_scalar_decl(
+        fw_clean, r"const\s+float", "HIP_HEIGHT", "firmware HIP_HEIGHT"
+    )
+    fw_center, fw_center_err = _extract_scalar_decl(
+        fw_clean, r"const\s+float", "SERVO_CENTER", "firmware SERVO_CENTER"
+    )
+    fw_pwm_freq, fw_pwm_err = _extract_scalar_decl(
+        fw_clean, r"const\s+int", "PWM_FREQ", "firmware PWM_FREQ", integer=True
+    )
+    fw_pulse_min, fw_pmin_err = _extract_scalar_decl(
+        fw_clean, r"const\s+int", "PULSE_MIN_US", "firmware PULSE_MIN_US", integer=True
+    )
+    fw_pulse_max, fw_pmax_err = _extract_scalar_decl(
+        fw_clean, r"const\s+int", "PULSE_MAX_US", "firmware PULSE_MAX_US", integer=True
+    )
+    fw_ch_hip, fw_ch_hip_err = _extract_array_decl(
+        fw_clean, r"const\s+int", "CH_HIP", 4, "firmware CH_HIP", integer=True
+    )
+    fw_ch_knee, fw_ch_knee_err = _extract_array_decl(
+        fw_clean, r"const\s+int", "CH_KNEE", 4, "firmware CH_KNEE", integer=True
+    )
+    fw_knee_offsets, fw_knee_err = parse_firmware_knee_offsets(fw_raw)
+
+    i2c_matches = re.findall(r"\bAdafruit_PWMServoDriver\s*\(\s*([^)]*)\s*\)", fw_clean)
+    fw_i2c: str | None = None
+    fw_i2c_err: str | None = None
+    if not i2c_matches:
+        fw_i2c_err = "missing active Adafruit_PWMServoDriver(...) declaration"
+    elif len(i2c_matches) > 1:
+        fw_i2c_err = f"multiple active Adafruit_PWMServoDriver(...) declarations ({len(i2c_matches)})"
     else:
-        fw_knee_scalar = _parse_regex_float(fw_text, r"const\s+float\s+KNEE_OFFSET\s*=\s*(-?[\d.]+)", "firmware KNEE_OFFSET")
-        fw_knee_offsets = [fw_knee_scalar] * 4
+        arg = i2c_matches[0].strip()
+        if not pl.HEX_ADDR_RE.match(arg):
+            fw_i2c_err = f"unsupported non-literal PCA9685 I2C address: {arg!r}"
+        else:
+            fw_i2c = arg.lower()
 
-    m_i2c = re.search(r"Adafruit_PWMServoDriver\((0x[0-9a-fA-F]+)\)", fw_text)
-    fw_i2c = m_i2c.group(1).lower() if m_i2c else None
-
-    record(
-        math.isclose(geo_defaults["upper_link_l1"], fw_l1, abs_tol=1e-6),
-        f"geometry.defaults.upper_link_l1 ({geo_defaults['upper_link_l1']:g}) == firmware:L1 ({fw_l1:g})",
+    compare_scalar(
+        "geometry.defaults.upper_link_l1",
+        geo_defaults["upper_link_l1"],
+        "firmware:L1",
+        fw_l1,
+        fw_l1_err,
     )
-    record(
-        math.isclose(geo_defaults["lower_link_l2"], fw_l2, abs_tol=1e-6),
-        f"geometry.defaults.lower_link_l2 ({geo_defaults['lower_link_l2']:g}) == firmware:L2 ({fw_l2:g})",
+    compare_scalar(
+        "geometry.defaults.lower_link_l2",
+        geo_defaults["lower_link_l2"],
+        "firmware:L2",
+        fw_l2,
+        fw_l2_err,
     )
-    record(
-        math.isclose(geo_defaults["hip_height"], fw_hip_h, abs_tol=1e-6),
-        f"geometry.defaults.hip_height ({geo_defaults['hip_height']:g}) == firmware:HIP_HEIGHT ({fw_hip_h:g})",
+    compare_scalar(
+        "geometry.defaults.hip_height",
+        geo_defaults["hip_height"],
+        "firmware:HIP_HEIGHT",
+        fw_hip_h,
+        fw_hip_h_err,
     )
 
     s_def = profile["servos"]["defaults"]
-    for prof_key, fw_val, fw_name in (
-        ("servo_center", fw_center, "SERVO_CENTER"),
-        ("pwm_freq", fw_pwm_freq, "PWM_FREQ"),
-        ("pulse_min", fw_pulse_min, "PULSE_MIN_US"),
-        ("pulse_max", fw_pulse_max, "PULSE_MAX_US"),
+    for prof_key, fw_val, fw_err, fw_name in (
+        ("servo_center", fw_center, fw_center_err, "SERVO_CENTER"),
+        ("pwm_freq", fw_pwm_freq, fw_pwm_err, "PWM_FREQ"),
+        ("pulse_min", fw_pulse_min, fw_pmin_err, "PULSE_MIN_US"),
+        ("pulse_max", fw_pulse_max, fw_pmax_err, "PULSE_MAX_US"),
     ):
-        pval = float(s_def[prof_key]["value"])
-        record(
-            math.isclose(pval, fw_val, abs_tol=1e-6),
-            f"servos.defaults.{prof_key} ({pval:g}) == firmware:{fw_name} ({fw_val:g})",
+        compare_scalar(
+            f"servos.defaults.{prof_key}",
+            float(s_def[prof_key]["value"]),
+            f"firmware:{fw_name}",
+            fw_val,
+            fw_err,
         )
-    record(
-        math.isclose(float(s_def["servo_center"]["value"]), cpp_center, abs_tol=1e-6),
-        f"servos.defaults.servo_center ({s_def['servo_center']['value']:g}) == software/gait.hpp:servo_center ({cpp_center:g})",
+    compare_scalar(
+        "servos.defaults.servo_center",
+        float(s_def["servo_center"]["value"]),
+        "software/gait.hpp:servo_center",
+        cpp_center,
+        cpp_center_err,
     )
+
+    if fw_knee_err is not None:
+        record(False, f"firmware:KNEE_OFFSET: {fw_knee_err}")
+    if cpp_knee_err is not None:
+        record(False, f"software/gait.hpp:knee_offset: {cpp_knee_err}")
 
     for idx, leg in enumerate(pl.LEGS):
         leg_data = profile["servos"]["legs"][leg]
         hip_ch = leg_data["hip"]["channel"]["value"]
         knee_ch = leg_data["knee"]["channel"]["value"]
-        record(
-            hip_ch == fw_ch_hip[idx],
-            f"servos.legs.{leg}.hip.channel ({hip_ch}) == firmware:CH_HIP[{idx}] ({fw_ch_hip[idx]})",
-        )
-        record(
-            knee_ch == fw_ch_knee[idx],
-            f"servos.legs.{leg}.knee.channel ({knee_ch}) == firmware:CH_KNEE[{idx}] ({fw_ch_knee[idx]})",
-        )
+
+        if fw_ch_hip is None:
+            record(False, f"servos.legs.{leg}.hip.channel ({hip_ch}) vs firmware:CH_HIP: {fw_ch_hip_err}")
+        else:
+            record(
+                hip_ch == fw_ch_hip[idx],
+                f"servos.legs.{leg}.hip.channel ({hip_ch}) == firmware:CH_HIP[{idx}] ({fw_ch_hip[idx]})",
+            )
+
+        if fw_ch_knee is None:
+            record(False, f"servos.legs.{leg}.knee.channel ({knee_ch}) vs firmware:CH_KNEE: {fw_ch_knee_err}")
+        else:
+            record(
+                knee_ch == fw_ch_knee[idx],
+                f"servos.legs.{leg}.knee.channel ({knee_ch}) == firmware:CH_KNEE[{idx}] ({fw_ch_knee[idx]})",
+            )
 
         knee_off_field = leg_data["knee"]["offset"]
-        if knee_off_field["status"] == "default":
-            pval = float(knee_off_field["value"])
-            fw_val = fw_knee_offsets[idx]
-            cpp_val = cpp_knee_off[idx]
-            ok = math.isclose(pval, fw_val, abs_tol=1e-6) and math.isclose(pval, cpp_val, abs_tol=1e-6)
+        k_status = knee_off_field.get("status")
+        k_val = knee_off_field.get("value")
+        if k_status == "default":
+            if k_val is None or not pl._is_finite_number(k_val):
+                record(
+                    False,
+                    f"servos.legs.{leg}.knee.offset: default value must be non-null finite number (got {k_val!r})",
+                )
+            elif fw_knee_offsets is None or cpp_knee_off is None:
+                record(
+                    False,
+                    f"servos.legs.{leg}.knee.offset ({float(k_val):g} deg, default): "
+                    f"cannot verify against invalid/missing firmware or gait.hpp KNEE_OFFSET",
+                )
+            else:
+                pval = float(k_val)
+                fw_val = fw_knee_offsets[idx]
+                cpp_val = cpp_knee_off[idx]
+                ok = math.isclose(pval, fw_val, abs_tol=1e-6) and math.isclose(
+                    pval, cpp_val, abs_tol=1e-6
+                )
+                record(
+                    ok,
+                    f"servos.legs.{leg}.knee.offset ({pval:g} deg, default) == "
+                    f"firmware:KNEE_OFFSET[{idx}] ({fw_val:g}) & gait.hpp ({cpp_val:g})",
+                )
+        elif k_status == "measured":
+            if k_val is None or not pl._is_finite_number(k_val):
+                record(
+                    False,
+                    f"servos.legs.{leg}.knee.offset: measured value must be non-null finite number (got {k_val!r})",
+                )
+            elif fw_knee_offsets is None:
+                record(
+                    False,
+                    f"servos.legs.{leg}.knee.offset ({float(k_val):g} deg, measured): "
+                    f"firmware KNEE_OFFSET declaration is invalid or missing",
+                )
+            else:
+                pval = float(k_val)
+                record(
+                    True,
+                    f"servos.legs.{leg}.knee.offset ({pval:g} deg, measured; "
+                    f"overrides firmware default {fw_knee_offsets[idx]:g})",
+                )
+        else:
             record(
-                ok,
-                f"servos.legs.{leg}.knee.offset ({pval:g} deg, default) == "
-                f"firmware:KNEE_OFFSET ({fw_val:g}) & gait.hpp ({cpp_val:g})",
-            )
-        elif knee_off_field["status"] == "measured":
-            pval = float(knee_off_field["value"])
-            record(
-                True,
-                f"servos.legs.{leg}.knee.offset ({pval:g} deg, measured; overrides firmware default {fw_knee_offsets[idx]:g})",
+                False,
+                f"servos.legs.{leg}.knee.offset: expected status 'default' or 'measured' "
+                f"(got {k_status!r}, value={k_val!r})",
             )
 
     prof_i2c = str(profile["boards"]["pwm_driver"]["i2c_address"]["value"]).lower()
-    record(
-        fw_i2c is not None and prof_i2c == fw_i2c,
-        f"boards.pwm_driver.i2c_address ({prof_i2c}) == firmware PCA9685 ({fw_i2c})",
-    )
+    if fw_i2c_err is not None or fw_i2c is None:
+        record(False, f"boards.pwm_driver.i2c_address ({prof_i2c}) vs firmware PCA9685: {fw_i2c_err}")
+    else:
+        record(
+            prof_i2c == fw_i2c,
+            f"boards.pwm_driver.i2c_address ({prof_i2c}) == firmware PCA9685 ({fw_i2c})",
+        )
 
-    # 6. URDF mass assumptions consistency
+    # 5. URDF mass assumptions consistency
     urdf_consts = parse_python_numeric_constants(make_urdf_path)
     mass_summary = pl.get_mass_summary(profile)
-    urdf_printed_g = urdf_consts.get("PRINTED_MASS", 0.0) * 1000.0
-    urdf_servo_g = urdf_consts.get("SERVO_MASS", 0.0) * 1000.0
-    record(
-        math.isclose(mass_summary["printed_frame"], urdf_printed_g, abs_tol=1e-3),
-        f"mass.printed_frame ({mass_summary['printed_frame']:g} g) == tools/make_urdf.py:PRINTED_MASS ({urdf_printed_g:g} g)",
+    urdf_printed = urdf_consts.get("PRINTED_MASS")
+    urdf_servo = urdf_consts.get("SERVO_MASS")
+    compare_scalar(
+        "mass.printed_frame",
+        float(mass_summary["printed_frame"]),  # validated non-null above
+        "tools/make_urdf.py:PRINTED_MASS (g)",
+        None if urdf_printed is None else urdf_printed * 1000.0,
+        None if urdf_printed is not None else "missing PRINTED_MASS",
+        abs_tol=1e-3,
     )
-    record(
-        math.isclose(mass_summary["servo_unit"], urdf_servo_g, abs_tol=1e-3),
-        f"mass.servo_unit ({mass_summary['servo_unit']:g} g) == tools/make_urdf.py:SERVO_MASS ({urdf_servo_g:g} g)",
+    compare_scalar(
+        "mass.servo_unit",
+        float(mass_summary["servo_unit"]),  # validated non-null above
+        "tools/make_urdf.py:SERVO_MASS (g)",
+        None if urdf_servo is None else urdf_servo * 1000.0,
+        None if urdf_servo is not None else "missing SERVO_MASS",
+        abs_tol=1e-3,
     )
 
     return results

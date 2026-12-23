@@ -31,10 +31,13 @@ Every leaf field uses the same four-key envelope:
 | `estimated` | Must be non-`null` | Non-empty `source` and `note` | Engineering estimate (mass budget) |
 | `confirmed` | Must be non-`null` | Non-empty `source` and `note` | Confirmed hardware identity (2S Li-Ion, Nano clone, PCA9685) |
 
-The validator (`tools/profile_loader.py`) enforces these rules strictly:
+The validator (`tools/profile_loader.py`) enforces these rules per field:
 
-- Invented or assumed values cannot be smuggled into `unmeasured` slots (`unmeasured` requires `value: null`).
-- Measured geometry slots under `geometry.measured` only accept `unmeasured` or `measured` (never `estimated` or `default`).
+- Every field enforces its expected `unit` (for example, all `geometry.defaults` and `geometry.measured` entries must use `"mm"`, servo angles `"deg"`, and mass `"g"`).
+- Every field enforces its allowed `status` values:
+  - Required design/firmware defaults (`geometry.defaults.*`, `servos.defaults.*`) only accept `default`.
+  - Knee offsets (`servos.legs.*.knee.offset`) use `default` before calibration and `measured` after calibration (never `unmeasured` or `estimated`).
+  - Physical measurement and arrival-inspection slots (`geometry.measured.*`, `servos.legs.*.*.direction`, `servos.legs.*.hip.offset`, `servos.legs.*.*.range_min/max`, `mass.total_measured`, `power.ubec_model`, `power.servo_rail_min_voltage_under_load`, and unmeasured board fields) only accept `unmeasured` (with `value: null`) or `measured` (never `estimated`, `default`, or `confirmed`).
 - Any field marked `measured` without a real `provenance.source` and `provenance.note` is rejected.
 
 ## Profile sections
@@ -59,7 +62,9 @@ Follow [SESSION1.md](SESSION1.md) in order and update `profile/mini_quadruped_pr
 | **Section 2 — Calibration** | Fit horns and sweep each hip/knee joint on stand; record per-leg direction (`+1`/`-1`), offset (`deg`), and safe min/max limits ([BRINGUP.md Stage B](BRINGUP.md#stage-b---per-servo-calibration-issue-4)) | `servos.legs.<FL\|FR\|RL\|RR>.<hip\|knee>.{direction,offset,range_min,range_max}` |
 | **Section 3 — First stand** | Weigh assembled robot with battery on scale; measure minimum PCA9685 `V+` voltage during static stand ([BRINGUP.md Stage C](BRINGUP.md#stage-c---bench-gait-test-and-first-steps-issue-5)) | `mass.total_measured`, `power.servo_rail_min_voltage_under_load` |
 
-### Example update after Section 0
+### Synthetic example update after Section 0
+
+The snippet below uses synthetic, illustrative numbers to show the target JSON format (not a real bench measurement):
 
 ```json
 "servo_body_l": {
@@ -67,7 +72,7 @@ Follow [SESSION1.md](SESSION1.md) in order and update `profile/mini_quadruped_pr
   "unit": "mm",
   "status": "measured",
   "provenance": {
-    "source": "Issue #38 Session 1 Section 0",
+    "source": "Session 1 Section 0 bench log",
     "recorded_at": "2026-12-24",
     "note": "Digital caliper max across 3 MG90S units (22.3, 22.4, 22.3 mm)."
   }
