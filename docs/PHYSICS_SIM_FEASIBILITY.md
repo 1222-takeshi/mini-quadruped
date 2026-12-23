@@ -35,13 +35,13 @@ part defines pass/fail criteria, and nothing here claims the robot walks.
 | foot-tip position vs C++ `foot_position` at row 0 | max difference about 1e-14 mm |
 | mean feet in contact with floor | 0.005 (min 0, max 4) |
 | per-leg floor-contact fraction of steps | 0.001 to 0.002 |
-| steps with non-foot floor contact | 23916 (summed over contacts per step) |
+| non-foot floor contact points, summed over steps (`non_foot_floor_contact_points_summed_over_steps`) | 23916 (a count of contact points accumulated over all steps, not a number of steps; several points can occur in one step) |
 | base displacement over the gait phase (x, y) | -0.075 m, -0.161 m |
 | final base height | 0.050 m (0.095 m nominal) |
 | final tilt from vertical | 179.8 deg (upside down) |
 | gait targets outside the model joint range | yes, flagged by a 1e-9 rad tolerance; the range is the URDF servo range rounded to 0.1 deg, so the excess is expected to be under that rounding (not measured) |
 | max joint tracking error | 0.25 rad |
-| steps with at least one actuator at its 0.177 N m limit | 94 % |
+| steps with at least one actuator at its force limit (0.177 N m, read from `servo_effort_limit` in `simulation/dynamics_params.json`) | 94 % |
 
 These are the recorded outputs of one run. In this configuration the model
 settled at nominal height during the hold, then left the nominal pose shortly

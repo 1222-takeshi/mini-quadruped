@@ -30,7 +30,7 @@
     "RL": 0.0009411764705882353,
     "RR": 0.0016470588235294118
   },
-  "non_foot_floor_contact_steps": 23916,
+  "non_foot_floor_contact_points_summed_over_steps": 23916,
   "position_at_gait_start_m": [
     -0.003255117451130877,
     -0.00013766972046737414,

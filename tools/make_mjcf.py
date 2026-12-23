@@ -5,7 +5,8 @@ From the repository root, run:
     python3 tools/make_mjcf.py [output.xml]
 
 Geometry comes from profile/mini_quadruped_profile.json (geometry.defaults);
-masses come from simulation/dynamics_params.json (link_mass). The kinematic
+masses (link_mass) and the actuator force limit (servo_effort_limit) come
+from simulation/dynamics_params.json. The kinematic
 layout mirrors tools/make_urdf.py: base origin at the hip-axis plane, x
 forward, y left, z up, hip/knee axes about -Y, joint zero = servo zero
 (hip 90 deg, knee 65 deg) with the URDF servo-range limits.
@@ -45,7 +46,7 @@ def load_inputs():
     geo = json.loads(PROFILE.read_text(encoding="utf-8"))["geometry"]["defaults"]
     dyn = json.loads(DYNAMICS.read_text(encoding="utf-8"))
     g = {name: record["value"] / 1000.0 for name, record in geo.items()}
-    return g, dyn["link_mass"]["value"]
+    return g, dyn["link_mass"]["value"], dyn["servo_effort_limit"]["value"]
 
 
 def total_mass(masses):
@@ -75,7 +76,7 @@ def add_inertial(body, mass, pos, size, z_variance=0.0):
                   diaginertia=m(ixx, iyy, izz))
 
 
-def build(g, masses):
+def build(g, masses, effort_limit):
     l1, l2 = g["upper_link_l1"], g["lower_link_l2"]
     deck = (g["deck_l"], g["deck_w"], g["deck_t"])
     top_z = -g["hip_z"] - g["deck_t"] / 2
@@ -126,14 +127,14 @@ def build(g, masses):
     act = ET.SubElement(root, "actuator")
     for joint in actuators:
         ET.SubElement(act, "position", name=joint, joint=joint, kp=m(KP), kv=m(KV),
-                      forcerange=m(-0.177, 0.177), forcelimited="true")
+                      forcerange=m(-effort_limit, effort_limit), forcelimited="true")
     return root
 
 
 def main(argv):
     out = Path(argv[1]) if len(argv) > 1 else DEFAULT_OUT
-    g, masses = load_inputs()
-    root = build(g, masses)
+    g, masses, effort_limit = load_inputs()
+    root = build(g, masses, effort_limit)
     ET.indent(root, space="  ")
     ET.ElementTree(root).write(out, encoding="utf-8", xml_declaration=True)
     print(f"Wrote {out.name}")

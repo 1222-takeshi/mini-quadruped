@@ -119,7 +119,8 @@ def main():
     floor = model.geom("floor").id
     steps = int(round((SETTLE_S + CYCLES * CYCLE_S) / model.opt.timestep))
     settle_steps = int(round(SETTLE_S / model.opt.timestep))
-    foot_counts, non_foot_contacts, sat = [], 0, 0
+    foot_counts, non_foot_contact_points, sat = [], 0, 0
+    force_limit = model.actuator_forcerange[:, 1]   # per-actuator, from loaded model
     per_foot_steps = np.zeros(4)
     start = None
     max_err = 0.0
@@ -146,12 +147,12 @@ def main():
                     if other in foot_geom:
                         touching.add(foot_geom.index(other))
                     else:
-                        non_foot_contacts += 1
+                        non_foot_contact_points += 1
             foot_counts.append(len(touching))
             for k in touching:
                 per_foot_steps[k] += 1
             max_err = max(max_err, float(np.abs(data.ctrl - data.qpos[jadr]).max()))
-            sat += int((np.abs(data.actuator_force) >= 0.177 - 1e-9).any())
+            sat += int((np.abs(data.actuator_force) >= force_limit - 1e-9).any())
     except Exception as exc:
         error = repr(exc)
 
@@ -169,7 +170,7 @@ def main():
         foot_contact_count_min=int(counts.min()), foot_contact_count_max=int(counts.max()),
         foot_contact_fraction_per_leg=dict(zip(
             LEGS, [float(v / max(res_steps, 1)) for v in per_foot_steps])),
-        non_foot_floor_contact_steps=int(non_foot_contacts),
+        non_foot_floor_contact_points_summed_over_steps=int(non_foot_contact_points),
         position_at_gait_start_m=None if start is None else [float(v) for v in start],
         position_at_end_m=[float(v) for v in end],
         displacement_xy_m=None if start is None else [float(end[0] - start[0]),
