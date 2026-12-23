@@ -179,12 +179,25 @@ class ProfileValidationError(ValueError):
         )
 
 
+def _safe_repr(value: Any) -> str:
+    try:
+        return repr(value)
+    except ValueError:
+        return f"<{type(value).__name__} too large to format>"
+
+
+def _to_finite_float(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        num = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
 def _is_finite_number(value: Any) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    return _to_finite_float(value) is not None
 
 
 def _is_nonempty_str(value: Any) -> bool:
@@ -220,22 +233,26 @@ def iter_fields(profile: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]
 
 def _validate_value(path: str, val: Any, spec: FieldSpec, errors: list[str]) -> bool:
     if spec.kind == "float":
-        if not _is_finite_number(val):
+        if _to_finite_float(val) is None:
             errors.append(f"{path}.value: expected finite number")
             return False
         return True
     if spec.kind == "pos_float":
-        if not _is_finite_number(val) or float(val) <= 0.0:
-            errors.append(f"{path}.value: must be positive finite number (got {val!r})")
+        num = _to_finite_float(val)
+        if num is None or num <= 0.0:
+            errors.append(
+                f"{path}.value: must be positive finite number (got {_safe_repr(val)})"
+            )
             return False
         return True
     if spec.kind == "range_float":
         assert spec.bounds is not None
         lo, hi = spec.bounds
-        if not _is_finite_number(val):
+        num = _to_finite_float(val)
+        if num is None:
             errors.append(f"{path}.value: expected finite number")
             return False
-        if not (lo <= float(val) <= hi):
+        if not (lo <= num <= hi):
             errors.append(
                 f"{path}.value: {val} {spec.unit} outside plausible range "
                 f"[{lo:g}, {hi:g}]"
@@ -246,12 +263,16 @@ def _validate_value(path: str, val: Any, spec: FieldSpec, errors: list[str]) -> 
         assert spec.bounds is not None
         lo, hi = int(spec.bounds[0]), int(spec.bounds[1])
         if isinstance(val, bool) or not isinstance(val, int) or not (lo <= val <= hi):
-            errors.append(f"{path}.value: must be integer in {lo}..{hi} (got {val!r})")
+            errors.append(
+                f"{path}.value: must be integer in {lo}..{hi} (got {_safe_repr(val)})"
+            )
             return False
         return True
     if spec.kind == "sign":
         if isinstance(val, bool) or not isinstance(val, int) or val not in (-1, 1):
-            errors.append(f"{path}.value: must be +1 or -1 (got {val!r})")
+            errors.append(
+                f"{path}.value: must be +1 or -1 (got {_safe_repr(val)})"
+            )
             return False
         return True
     if spec.kind == "str":
@@ -482,7 +503,9 @@ def validate_profile(profile: Any) -> list[str]:
                 s_defaults, SERVO_DEFAULT_SPECS, "servos.defaults", errors
             )
             if "pulse_min" in sd_vals and "pulse_max" in sd_vals:
-                if float(sd_vals["pulse_min"]) >= float(sd_vals["pulse_max"]):
+                pmin = _to_finite_float(sd_vals["pulse_min"])
+                pmax = _to_finite_float(sd_vals["pulse_max"])
+                if pmin is not None and pmax is not None and pmin >= pmax:
                     errors.append(
                         f"servos.defaults: pulse_min ({sd_vals['pulse_min']}) must be "
                         f"< pulse_max ({sd_vals['pulse_max']})"
@@ -515,7 +538,9 @@ def validate_profile(profile: Any) -> list[str]:
                         else:
                             seen_channels[ch] = jpath
                     if "range_min" in jvals and "range_max" in jvals:
-                        if float(jvals["range_min"]) >= float(jvals["range_max"]):
+                        rmin = _to_finite_float(jvals["range_min"])
+                        rmax = _to_finite_float(jvals["range_max"])
+                        if rmin is not None and rmax is not None and rmin >= rmax:
                             errors.append(
                                 f"{jpath}: range_min ({jvals['range_min']}) must be "
                                 f"< range_max ({jvals['range_max']})"
@@ -524,10 +549,11 @@ def validate_profile(profile: Any) -> list[str]:
     # ---- mass ----
     mass = _require_dict(profile, "mass", "mass", errors)
     if mass is not None:
-        mvals = {
-            k: float(v)
-            for k, v in _validate_section_fields(mass, MASS_SPECS, "mass", errors).items()
-        }
+        mvals: dict[str, float] = {}
+        for k, v in _validate_section_fields(mass, MASS_SPECS, "mass", errors).items():
+            num = _to_finite_float(v)
+            if num is not None:
+                mvals[k] = num
         if {"budget_min", "budget_max", "total_estimated"} <= mvals.keys():
             if not (mvals["budget_min"] <= mvals["total_estimated"] <= mvals["budget_max"]):
                 errors.append(
@@ -618,15 +644,16 @@ def get_geometry_defaults(profile: dict[str, Any]) -> dict[str, float]:
     out: dict[str, float] = {}
     for key, field in profile["geometry"]["defaults"].items():
         val = field.get("value")
-        if not _is_finite_number(val):
+        num = _to_finite_float(val)
+        if num is None:
             raise ValueError(
-                f"geometry.defaults.{key}.value must be a finite number (got {val!r})"
+                f"geometry.defaults.{key}.value must be a finite number (got {_safe_repr(val)})"
             )
         if field.get("unit") != "mm":
             raise ValueError(
                 f"geometry.defaults.{key}.unit must be 'mm' (got {field.get('unit')!r})"
             )
-        out[key] = float(val)
+        out[key] = num
     return out
 
 
@@ -639,7 +666,15 @@ def get_measured_geometry(profile: dict[str, Any]) -> dict[str, float | None]:
                 f"geometry.measured.{key}.unit must be 'mm' (got {field.get('unit')!r})"
             )
         val = field.get("value")
-        out[key] = None if val is None else float(val)
+        if val is None:
+            out[key] = None
+        else:
+            num = _to_finite_float(val)
+            if num is None:
+                raise ValueError(
+                    f"geometry.measured.{key}.value must be a finite number (got {_safe_repr(val)})"
+                )
+            out[key] = num
     return out
 
 
@@ -652,7 +687,13 @@ def export_cad_measurements(profile: dict[str, Any]) -> dict[str, float]:
                 raise ValueError(
                     f"geometry.measured.{key}.unit must be 'mm' (got {field.get('unit')!r})"
                 )
-            out[key] = float(field["value"])
+            num = _to_finite_float(field["value"])
+            if num is None:
+                raise ValueError(
+                    f"geometry.measured.{key}.value must be a finite number "
+                    f"(got {_safe_repr(field['value'])})"
+                )
+            out[key] = num
     return out
 
 
@@ -671,10 +712,19 @@ def get_servo_calibration(
 
 def get_mass_summary(profile: dict[str, Any]) -> dict[str, float | None]:
     """Return mass estimates and total_measured (grams)."""
-    return {
-        key: (None if field["value"] is None else float(field["value"]))
-        for key, field in profile["mass"].items()
-    }
+    out: dict[str, float | None] = {}
+    for key, field in profile["mass"].items():
+        val = field["value"]
+        if val is None:
+            out[key] = None
+        else:
+            num = _to_finite_float(val)
+            if num is None:
+                raise ValueError(
+                    f"mass.{key}.value must be a finite number (got {_safe_repr(val)})"
+                )
+            out[key] = num
+    return out
 
 
 def get_inventory_summary(profile: dict[str, Any]) -> dict[str, Any]:

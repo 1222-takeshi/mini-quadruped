@@ -46,6 +46,18 @@ _C_COMMENT_RE = re.compile(
     r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/',
     re.DOTALL,
 )
+_CPP_LEX_RE = re.compile(
+    r'(?:u8|u|U|L)?R"([^\s()\\]{0,16})\(.*?\)\1"'
+    r'|(?:u8|u|U|L)?"(?:\\.|[^"\\])*"'
+    r'|(?<![0-9A-Za-z_])(?:u8|u|U|L)?\'(?:\\.|[^\'\\\n])*\''
+    r'|//[^\n]*'
+    r'|/\*.*?\*/',
+    re.DOTALL,
+)
+_PP_COND_RE = re.compile(
+    r"^[ \t]*#[ \t]*(ifdef|ifndef|if|elif|else|endif)\b(.*)$"
+)
+_PP_ZERO_RE = re.compile(r"^(?:0+[uUlL]*|0[xX]0+[uUlL]*|false)$")
 _FLOAT_LITERAL_RE = re.compile(
     r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[fF]?$"
 )
@@ -64,13 +76,85 @@ def strip_c_comments(text: str) -> str:
     return _C_COMMENT_RE.sub(_replace, text)
 
 
+def _is_pp_zero_expr(expr: str) -> bool:
+    s = expr.strip()
+    while s.startswith("(") and s.endswith(")"):
+        depth = 0
+        balanced = True
+        for idx, ch in enumerate(s):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and idx != len(s) - 1:
+                    balanced = False
+                    break
+        if not balanced or depth != 0:
+            break
+        s = s[1:-1].strip()
+    return bool(_PP_ZERO_RE.match(s))
+
+
+def strip_cpp_inactive_code(text: str) -> str:
+    """Strip C/C++ comments, blank string/char literals, and remove #if 0 blocks."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+
+    def _replace_lex(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        newlines = tok.count("\n")
+        if tok.startswith("//") or tok.startswith("/*"):
+            return "\n" * newlines if newlines else " "
+        quote = "'" if tok.endswith("'") else '"'
+        return (quote + quote) + ("\n" * newlines)
+
+    no_comments_or_strings = _CPP_LEX_RE.sub(_replace_lex, normalized)
+
+    # Stack entries are (parent_active, branch_active) for open preprocessor
+    # conditional blocks so nested #if 0 / #ifdef / #else / #endif stay balanced.
+    stack: list[tuple[bool, bool]] = []
+    active_lines: list[str] = []
+    for line in no_comments_or_strings.split("\n"):
+        m = _PP_COND_RE.match(line)
+        if m:
+            directive, rest = m.group(1), m.group(2)
+            if directive == "if":
+                parent_active = stack[-1][1] if stack else True
+                branch_active = parent_active and not _is_pp_zero_expr(rest)
+                stack.append((parent_active, branch_active))
+            elif directive in ("ifdef", "ifndef"):
+                parent_active = stack[-1][1] if stack else True
+                stack.append((parent_active, parent_active))
+            elif directive == "elif":
+                if stack:
+                    parent_active, _ = stack[-1]
+                    branch_active = parent_active and not _is_pp_zero_expr(rest)
+                    stack[-1] = (parent_active, branch_active)
+            elif directive == "else":
+                if stack:
+                    parent_active, _ = stack[-1]
+                    stack[-1] = (parent_active, parent_active)
+            elif directive == "endif":
+                if stack:
+                    stack.pop()
+            active_lines.append("")
+            continue
+
+        is_active = stack[-1][1] if stack else True
+        active_lines.append(line if is_active else "")
+
+    return "\n".join(active_lines)
+
+
 def _parse_float_literal(raw: str) -> float | None:
     token = raw.strip()
     if not _FLOAT_LITERAL_RE.match(token):
         return None
     if token[-1] in ("f", "F"):
         token = token[:-1]
-    val = float(token)
+    try:
+        val = float(token)
+    except (OverflowError, ValueError):
+        return None
     return val if math.isfinite(val) else None
 
 
@@ -164,7 +248,7 @@ def parse_firmware_knee_offsets(
     fw_text: str,
 ) -> tuple[list[float] | None, str | None]:
     """Parse active, complete literal KNEE_OFFSET (scalar or 4-element array)."""
-    clean = strip_c_comments(fw_text)
+    clean = strip_cpp_inactive_code(fw_text)
     pattern = r"\bconst\s+float\s+KNEE_OFFSET\s*(?:\[\s*([^\]]*)\s*\])?\s*=\s*([^;]*);"
     matches = list(re.finditer(pattern, clean))
     if not matches:
@@ -191,7 +275,11 @@ def _eval_numeric_node(node: ast.AST) -> float | None:
         and isinstance(node.value, (int, float))
         and not isinstance(node.value, bool)
     ):
-        return float(node.value)
+        try:
+            val = float(node.value)
+        except (OverflowError, ValueError):
+            return None
+        return val if math.isfinite(val) else None
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
         inner = _eval_numeric_node(node.operand)
         if inner is None:
@@ -241,19 +329,33 @@ def check_profile_consistency(
 
     def compare_scalar(
         label: str,
-        prof_val: float,
+        prof_val: Any,
         source_label: str,
         src_val: float | int | None,
         src_err: str | None,
         *,
         abs_tol: float = 1e-6,
     ) -> None:
+        prof_num = pl._to_finite_float(prof_val)
+        if prof_num is None:
+            record(
+                False,
+                f"{label}: expected finite number (got {pl._safe_repr(prof_val)})",
+            )
+            return
         if src_err is not None or src_val is None:
-            record(False, f"{label} ({prof_val:g}) vs {source_label}: {src_err or 'missing'}")
+            record(False, f"{label} ({prof_num:g}) vs {source_label}: {src_err or 'missing'}")
+            return
+        src_num = pl._to_finite_float(src_val)
+        if src_num is None:
+            record(
+                False,
+                f"{label} ({prof_num:g}) vs {source_label}: non-finite source value",
+            )
             return
         record(
-            math.isclose(prof_val, float(src_val), abs_tol=abs_tol),
-            f"{label} ({prof_val:g}) == {source_label} ({float(src_val):g})",
+            math.isclose(prof_num, src_num, abs_tol=abs_tol),
+            f"{label} ({prof_num:g}) == {source_label} ({src_num:g})",
         )
 
     # 1. Profile schema + unit + status + provenance validation
@@ -302,8 +404,8 @@ def check_profile_consistency(
         )
 
     # 3. C++ headers (leg_ik.hpp / gait.hpp)
-    leg_ik_clean = strip_c_comments(leg_ik_path.read_text(encoding="utf-8"))
-    gait_clean = strip_c_comments(gait_hpp_path.read_text(encoding="utf-8"))
+    leg_ik_clean = strip_cpp_inactive_code(leg_ik_path.read_text(encoding="utf-8"))
+    gait_clean = strip_cpp_inactive_code(gait_hpp_path.read_text(encoding="utf-8"))
 
     cpp_l1, cpp_l1_err = _extract_scalar_decl(leg_ik_clean, r"double", "l1", "leg_ik.hpp l1")
     cpp_l2, cpp_l2_err = _extract_scalar_decl(leg_ik_clean, r"double", "l2", "leg_ik.hpp l2")
@@ -346,7 +448,7 @@ def check_profile_consistency(
 
     # 4. Firmware (quadruped_nano.ino)
     fw_raw = firmware_path.read_text(encoding="utf-8")
-    fw_clean = strip_c_comments(fw_raw)
+    fw_clean = strip_cpp_inactive_code(fw_raw)
 
     fw_l1, fw_l1_err = _extract_scalar_decl(fw_clean, r"const\s+float", "L1", "firmware L1")
     fw_l2, fw_l2_err = _extract_scalar_decl(fw_clean, r"const\s+float", "L2", "firmware L2")
@@ -418,14 +520,14 @@ def check_profile_consistency(
     ):
         compare_scalar(
             f"servos.defaults.{prof_key}",
-            float(s_def[prof_key]["value"]),
+            s_def[prof_key]["value"],
             f"firmware:{fw_name}",
             fw_val,
             fw_err,
         )
     compare_scalar(
         "servos.defaults.servo_center",
-        float(s_def["servo_center"]["value"]),
+        s_def["servo_center"]["value"],
         "software/gait.hpp:servo_center",
         cpp_center,
         cpp_center_err,
@@ -460,54 +562,55 @@ def check_profile_consistency(
         knee_off_field = leg_data["knee"]["offset"]
         k_status = knee_off_field.get("status")
         k_val = knee_off_field.get("value")
+        k_num = pl._to_finite_float(k_val)
         if k_status == "default":
-            if k_val is None or not pl._is_finite_number(k_val):
+            if k_num is None:
                 record(
                     False,
-                    f"servos.legs.{leg}.knee.offset: default value must be non-null finite number (got {k_val!r})",
+                    f"servos.legs.{leg}.knee.offset: default value must be non-null finite number "
+                    f"(got {pl._safe_repr(k_val)})",
                 )
             elif fw_knee_offsets is None or cpp_knee_off is None:
                 record(
                     False,
-                    f"servos.legs.{leg}.knee.offset ({float(k_val):g} deg, default): "
+                    f"servos.legs.{leg}.knee.offset ({k_num:g} deg, default): "
                     f"cannot verify against invalid/missing firmware or gait.hpp KNEE_OFFSET",
                 )
             else:
-                pval = float(k_val)
                 fw_val = fw_knee_offsets[idx]
                 cpp_val = cpp_knee_off[idx]
-                ok = math.isclose(pval, fw_val, abs_tol=1e-6) and math.isclose(
-                    pval, cpp_val, abs_tol=1e-6
+                ok = math.isclose(k_num, fw_val, abs_tol=1e-6) and math.isclose(
+                    k_num, cpp_val, abs_tol=1e-6
                 )
                 record(
                     ok,
-                    f"servos.legs.{leg}.knee.offset ({pval:g} deg, default) == "
+                    f"servos.legs.{leg}.knee.offset ({k_num:g} deg, default) == "
                     f"firmware:KNEE_OFFSET[{idx}] ({fw_val:g}) & gait.hpp ({cpp_val:g})",
                 )
         elif k_status == "measured":
-            if k_val is None or not pl._is_finite_number(k_val):
+            if k_num is None:
                 record(
                     False,
-                    f"servos.legs.{leg}.knee.offset: measured value must be non-null finite number (got {k_val!r})",
+                    f"servos.legs.{leg}.knee.offset: measured value must be non-null finite number "
+                    f"(got {pl._safe_repr(k_val)})",
                 )
             elif fw_knee_offsets is None:
                 record(
                     False,
-                    f"servos.legs.{leg}.knee.offset ({float(k_val):g} deg, measured): "
+                    f"servos.legs.{leg}.knee.offset ({k_num:g} deg, measured): "
                     f"firmware KNEE_OFFSET declaration is invalid or missing",
                 )
             else:
-                pval = float(k_val)
                 record(
                     True,
-                    f"servos.legs.{leg}.knee.offset ({pval:g} deg, measured; "
+                    f"servos.legs.{leg}.knee.offset ({k_num:g} deg, measured; "
                     f"overrides firmware default {fw_knee_offsets[idx]:g})",
                 )
         else:
             record(
                 False,
                 f"servos.legs.{leg}.knee.offset: expected status 'default' or 'measured' "
-                f"(got {k_status!r}, value={k_val!r})",
+                f"(got {k_status!r}, value={pl._safe_repr(k_val)})",
             )
 
     prof_i2c = str(profile["boards"]["pwm_driver"]["i2c_address"]["value"]).lower()
@@ -526,7 +629,7 @@ def check_profile_consistency(
     urdf_servo = urdf_consts.get("SERVO_MASS")
     compare_scalar(
         "mass.printed_frame",
-        float(mass_summary["printed_frame"]),  # validated non-null above
+        mass_summary["printed_frame"],
         "tools/make_urdf.py:PRINTED_MASS (g)",
         None if urdf_printed is None else urdf_printed * 1000.0,
         None if urdf_printed is not None else "missing PRINTED_MASS",
@@ -534,7 +637,7 @@ def check_profile_consistency(
     )
     compare_scalar(
         "mass.servo_unit",
-        float(mass_summary["servo_unit"]),  # validated non-null above
+        mass_summary["servo_unit"],
         "tools/make_urdf.py:SERVO_MASS (g)",
         None if urdf_servo is None else urdf_servo * 1000.0,
         None if urdf_servo is not None else "missing SERVO_MASS",

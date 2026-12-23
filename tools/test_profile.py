@@ -294,6 +294,76 @@ class TestIndividualProfileV1(unittest.TestCase):
         with self.assertRaises(ValueError):
             pl.get_geometry_defaults(p_null)
 
+    def test_huge_json_integer_returns_field_validation_error_without_overflow(self) -> None:
+        huge_int = 10**400  # 401 digits; overflows IEEE-754 float conversion
+        self.assertEqual(len(str(huge_int)), 401)
+
+        cases = (
+            ("float_field", ("geometry", "defaults", "hip_z"), "geometry.defaults.hip_z.value"),
+            ("pos_float_field", ("geometry", "defaults", "hip_x"), "geometry.defaults.hip_x.value"),
+            (
+                "range_float_field",
+                ("servos", "legs", "FL", "knee", "offset"),
+                "servos.legs.FL.knee.offset.value",
+            ),
+            ("mass_field", ("mass", "total_estimated"), "mass.total_estimated.value"),
+        )
+        for label, key_path, expected_field in cases:
+            with self.subTest(case=label):
+                p = copy.deepcopy(self.profile)
+                node = p
+                for k in key_path:
+                    node = node[k]
+                node["value"] = huge_int
+
+                # validate_profile returns a field-specific error (not OverflowError)
+                errors = pl.validate_profile(p)
+                self.assertTrue(
+                    any(expected_field in e for e in errors),
+                    f"expected field error for {expected_field}, got {errors}",
+                )
+
+                # JSON round-trip via load_profile and CLI check_profile.main
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / f"{label}.json"
+                    path.write_text(json.dumps(p), encoding="utf-8")
+
+                    with self.assertRaises(pl.ProfileValidationError) as ctx:
+                        pl.load_profile(path)
+                    self.assertTrue(
+                        any(expected_field in e for e in ctx.exception.errors),
+                        ctx.exception.errors,
+                    )
+
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = cp.main(["--profile", str(path)])
+                    self.assertEqual(rc, 1)
+                    self.assertIn(expected_field, buf.getvalue())
+
+        # Direct reader helpers raise ValueError instead of OverflowError
+        p_geo = copy.deepcopy(self.profile)
+        p_geo["geometry"]["defaults"]["hip_x"]["value"] = huge_int
+        with self.assertRaises(ValueError):
+            pl.get_geometry_defaults(p_geo)
+
+        p_meas = copy.deepcopy(self.profile)
+        p_meas["geometry"]["measured"]["servo_body_l"] = {
+            "value": huge_int,
+            "unit": "mm",
+            "status": "measured",
+            "provenance": {"source": "Session 1", "note": "Caliper reading."},
+        }
+        with self.assertRaises(ValueError):
+            pl.get_measured_geometry(p_meas)
+        with self.assertRaises(ValueError):
+            pl.export_cad_measurements(p_meas)
+
+        p_mass = copy.deepcopy(self.profile)
+        p_mass["mass"]["total_estimated"]["value"] = huge_int
+        with self.assertRaises(ValueError):
+            pl.get_mass_summary(p_mass)
+
     def test_accepts_valid_measured_entries_and_exports_cad_dict(self) -> None:
         p = copy.deepcopy(self.profile)
         p["geometry"]["measured"]["servo_body_l"] = {
@@ -542,6 +612,107 @@ class TestIndividualProfileV1(unittest.TestCase):
                     any("knee.offset" in msg and "-20" in msg for msg in failures),
                     f"expected -20 drift failure for {label}, got {failures}",
                 )
+
+    def test_consistency_check_ignores_if0_knee_offset_declarations(self) -> None:
+        drift_cases = (
+            (
+                "simple_if0_then_active",
+                "#if 0\n"
+                "const float KNEE_OFFSET[4] = {-25.0, -25.0, -25.0, -25.0};\n"
+                "#endif\n"
+                "const float KNEE_OFFSET[4] = {-20.0, -20.0, -20.0, -20.0};",
+            ),
+            (
+                "nested_if0_then_active",
+                "#if 0\n"
+                "  #if 0\n"
+                "  const float KNEE_OFFSET = -15.0;\n"
+                "  #endif\n"
+                "  const float KNEE_OFFSET[4] = {-25.0, -25.0, -25.0, -25.0};\n"
+                "#endif\n"
+                "const float KNEE_OFFSET[4] = {-20.0, -20.0, -20.0, -20.0};",
+            ),
+            (
+                "nested_ifdef_in_if0_then_active",
+                "#if 0\n"
+                "  #ifdef LEGACY_OFFSETS\n"
+                "  const float KNEE_OFFSET = -15.0;\n"
+                "  #else\n"
+                "  const float KNEE_OFFSET = -25.0;\n"
+                "  #endif\n"
+                "#endif\n"
+                "const float KNEE_OFFSET = -20.0;",
+            ),
+            (
+                "if0_else_active",
+                "#if 0\n"
+                "const float KNEE_OFFSET[4] = {-25.0, -25.0, -25.0, -25.0};\n"
+                "#else\n"
+                "const float KNEE_OFFSET[4] = {-20.0, -20.0, -20.0, -20.0};\n"
+                "#endif",
+            ),
+        )
+        for label, decl in drift_cases:
+            with self.subTest(case=label):
+                results = self._run_consistency_with_modified_firmware(decl)
+                failures = [msg for ok, msg in results if not ok]
+                self.assertTrue(
+                    any("knee.offset" in msg and "-20" in msg for msg in failures),
+                    f"expected -20 drift failure for {label}, got {failures}",
+                )
+                self.assertFalse(
+                    any("multiple active KNEE_OFFSET" in msg for msg in failures),
+                    f"unexpected duplicate declaration error for {label}: {failures}",
+                )
+
+        # Only declaration is inside #if 0 -> missing active KNEE_OFFSET
+        only_if0 = (
+            "#if 0\n"
+            "const float KNEE_OFFSET[4] = {-25.0, -25.0, -25.0, -25.0};\n"
+            "#endif"
+        )
+        offsets, err = cp.parse_firmware_knee_offsets(only_if0)
+        self.assertIsNone(offsets)
+        self.assertIsNotNone(err)
+        self.assertIn("missing", err)
+
+    def test_consistency_check_ignores_string_literal_knee_offset_declarations(self) -> None:
+        drift_cases = (
+            (
+                "double_quoted_string_then_active",
+                'const char* doc = "const float KNEE_OFFSET[4] = {-25.0, -25.0, -25.0, -25.0};";\n'
+                "const float KNEE_OFFSET[4] = {-20.0, -20.0, -20.0, -20.0};",
+            ),
+            (
+                "escaped_quote_string_then_active",
+                r'const char* doc = "example \" const float KNEE_OFFSET = -25.0;";'
+                "\nconst float KNEE_OFFSET = -20.0;",
+            ),
+            (
+                "raw_string_literal_then_active",
+                'const char* doc = R"(const float KNEE_OFFSET[4] = {-25.0, -25.0, -25.0, -25.0};)";\n'
+                "const float KNEE_OFFSET[4] = {-20.0, -20.0, -20.0, -20.0};",
+            ),
+        )
+        for label, decl in drift_cases:
+            with self.subTest(case=label):
+                results = self._run_consistency_with_modified_firmware(decl)
+                failures = [msg for ok, msg in results if not ok]
+                self.assertTrue(
+                    any("knee.offset" in msg and "-20" in msg for msg in failures),
+                    f"expected -20 drift failure for {label}, got {failures}",
+                )
+                self.assertFalse(
+                    any("multiple active KNEE_OFFSET" in msg for msg in failures),
+                    f"unexpected duplicate declaration error for {label}: {failures}",
+                )
+
+        # Only declaration is inside a string literal -> missing active KNEE_OFFSET
+        only_str = 'const char* s = "const float KNEE_OFFSET = -25.0;";'
+        offsets, err = cp.parse_firmware_knee_offsets(only_str)
+        self.assertIsNone(offsets)
+        self.assertIsNotNone(err)
+        self.assertIn("missing", err)
 
     def test_consistency_check_fails_when_knee_default_is_null(self) -> None:
         for status, source in (("unmeasured", None), ("default", "firmware")):
