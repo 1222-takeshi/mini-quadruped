@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -144,6 +145,46 @@ class ApplyCapturesTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("Would apply 1", out)
         self.assertEqual(self.profile.read_text(encoding="utf-8"), self.original)
+
+
+    def test_concurrent_applies_to_same_slot_exactly_one_succeeds(self):
+        # Each child sleeps right after loading the profile, so without the lock
+        # both would pass the "already measured" check on the same stale read.
+        child = (
+            "import sys, time; sys.path.insert(0, %r)\n"
+            "import profile_apply_captures as pac, profile_loader as pl\n"
+            "orig = pl.load_profile\n"
+            "def slow(*a, **k):\n"
+            "    r = orig(*a, **k); time.sleep(0.7); return r\n"
+            "pl.load_profile = slow\n"
+            "sys.exit(pac.main(sys.argv[1:]))\n"
+        ) % str(TOOLS_DIR)
+        procs = []
+        for value in ("22.7", "33.3"):
+            caps = self.tmp / f"caps_{value}.txt"
+            caps.write_text(f"servo_body_l={value}\n", encoding="utf-8")
+            procs.append(
+                subprocess.Popen(
+                    [sys.executable, "-c", child, str(caps), "--profile", str(self.profile),
+                     "--date", "2026-01-31"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+            )
+        results = []
+        for p in procs:
+            _, err = p.communicate(timeout=30)
+            results.append((p.returncode, err))
+        codes = sorted(rc for rc, _ in results)
+        self.assertEqual(codes, [0, 1], results)
+        loser_err = next(err for rc, err in results if rc == 1)
+        self.assertIn("already measured", loser_err)
+        winner = pl.load_profile(self.profile)
+        field = pl.get_field(winner, "geometry.measured.servo_body_l")
+        self.assertEqual(field["status"], "measured")
+        self.assertIn(field["value"], (22.7, 33.3))
+        self.assertTrue((self.tmp / "profile.json.lock").exists())
 
 
 if __name__ == "__main__":

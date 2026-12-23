@@ -24,6 +24,9 @@ Rules:
     (or a plain key=value file) is accepted.
   * Any refusal or validation failure aborts the whole run; the profile file is
     written only after validation passes (temp file + atomic rename).
+  * The whole load -> check -> write sequence runs under an exclusive advisory
+    lock (``<profile>.lock``), so concurrent runs are serialized and the later
+    one re-reads the profile the earlier one wrote.
 
 Exit codes: 0 applied (or nothing to apply), 1 refused/invalid, 2 usage/IO.
 """
@@ -31,8 +34,10 @@ Exit codes: 0 applied (or nothing to apply), 1 refused/invalid, 2 usage/IO.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import datetime as dt
+import fcntl
 import json
 import os
 import sys
@@ -253,7 +258,51 @@ def cad_diff(before: dict[str, float], after: dict[str, float]) -> list[str]:
     return lines
 
 
+@contextlib.contextmanager
+def profile_lock(profile_path: Path):
+    """Hold an exclusive flock on a sibling ``.lock`` file (blocks until acquired).
+
+    The lock file is deliberately never deleted: removing it would let a waiter
+    lock a stale inode while a new run locks a fresh one.
+    """
+    lock_path = profile_path.with_name(profile_path.name + ".lock")
+    with open(lock_path, "a+") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+
 def run(
+    captures_path: Path,
+    profile_path: Path,
+    *,
+    recorded_at: str,
+    force: bool,
+    dry_run: bool,
+    out=sys.stdout,
+) -> int:
+    try:
+        lock = profile_lock(profile_path)
+        lock.__enter__()
+    except OSError as exc:
+        print(f"ERROR: cannot lock {profile_path}: {exc}", file=sys.stderr)
+        return 2
+    try:
+        return _run_locked(
+            captures_path,
+            profile_path,
+            recorded_at=recorded_at,
+            force=force,
+            dry_run=dry_run,
+            out=out,
+        )
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _run_locked(
     captures_path: Path,
     profile_path: Path,
     *,
