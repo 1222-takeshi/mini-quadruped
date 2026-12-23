@@ -182,3 +182,6 @@ jobs:
 
       - name: Test session runner dry-run foundation
         run: python3 tools/test_session_runner.py
+
+      - name: Test Session 1 arrival inspection plan
+        run: python3 tools/test_session1_arrival_plan.py

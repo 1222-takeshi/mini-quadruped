@@ -154,6 +154,47 @@ See `session_plans/sample_session1.json` for a complete example (`schema:
     values automatically), optional `description`, and optional `capture_as`
     (captures the full stripped reply under that key).
 
+## Arrival-Day Flow (`session1_arrival_inspection.json`)
+
+`session_plans/session1_arrival_inspection.json` turns SESSION1 Section 0
+(arrival inspection) into a runnable plan. Rehearse it first, then run it for
+real on arrival day:
+
+```sh
+# Rehearsal: no hardware, nothing is measured.
+python3 tools/session_runner.py session_plans/session1_arrival_inspection.json \
+  --dry-run --output-dir session1_arrival_rehearsal
+
+# Arrival day: physical stages prompt for each value; serial stage needs the Nano.
+python3 tools/session_runner.py session_plans/session1_arrival_inspection.json \
+  --port <port> --i-understand-real-hardware --output-dir session1_arrival
+```
+
+Stages, in order:
+
+1. **preflight** - the three mandatory checks.
+2. **servo_count_health** - MG90S count (10) and tester sweep health. Recorded
+   as `operator_note` fields (`servo_count_ok`, `servo_health_ok`), not profile
+   slots.
+3. **servo_body_dimensions** - worst (largest) of three samples for
+   `servo_body_l/w/h`.
+4. **servo_flange_horn_spline** - `flange_hole_spacing`, `flange_hole_diameter`,
+   `horn_hole_pitch_diameter`, `servo_plug_height`.
+5. **battery_dimensions** - `battery_l/w/h` of the 2S Li-Ion pack.
+6. **pca9685_nano_dimensions** - `pca9685_l/w`, `nano_l/w`.
+7. **serial_arrival_checks** - `?` (help banner) and `i` (PCA9685 status),
+   captured as `pca9685_boot_status` and `pca9685_write_failures`.
+
+The 14 `physical_action` required fields use exactly the keys of the unmeasured
+slots in `geometry.measured` of `profile/mini_quadruped_profile.json`. No
+capture carries a `dry_run_value`, and the runner never lets simulated values
+satisfy a physical field, so the dry-run rehearsal reports all 14 as missing
+(`physical_missing_count: 14`). That is the expected honest state; only values
+typed by the operator in real mode count. Afterwards, transcribe the recorded
+values into the profile and FRAME_DESIGN.md per SESSION1.md Section 0.
+`tools/test_session1_arrival_plan.py` guards the key match and the rehearsal
+state.
+
 ## Tests
 
 Run the session runner test suite (dry-run end-to-end, real-hardware refusal
@@ -162,4 +203,5 @@ validation):
 
 ```sh
 python3 tools/test_session_runner.py
+python3 tools/test_session1_arrival_plan.py
 ```
