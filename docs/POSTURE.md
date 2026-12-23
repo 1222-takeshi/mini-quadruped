@@ -62,3 +62,10 @@ See [BRINGUP.md](BRINGUP.md#nano-compile-size) for the measured Flash and
 static SRAM use of the Nano sketch with MPU-6050 support. The MPU-6050
 driver and filter must fit in roughly +15% flash; if not, logging moves
 to a build-time option rather than growing the default firmware.
+
+## Simulation-only comparison
+
+`docs/POSTURE_RESPONSE_EVAL.md` describes a host-side comparison of open-loop
+trot against a simple tilt compensation on synthetic disturbances. It is an
+approximation with no pass/fail criteria and does not change the go/no-go
+criteria above; firmware changes wait for real posture data.

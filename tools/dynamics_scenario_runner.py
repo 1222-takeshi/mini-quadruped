@@ -344,6 +344,80 @@ def from_servo_angles(leg_index, hip_deg, knee_deg, host):
     return a1_deg, a2_deg
 
 
+def leg_step_slip(leg_index, prev_leg_phase, prev_foot, prev_servo, act_foot, act_servo,
+                  prev_vx_m_s, gait, host, dt_s, mu, effective_lag_s, effective_vel_deg_s,
+                  scenario_name="scenario"):
+    """Phase-split slip accounting for one leg over one gait step.
+
+    Splits the step at stance/swing boundaries, and for stance sub-intervals
+    compares the required friction ratio |x|/z + |a_x|/g with ``mu``.
+
+    ``prev_foot``/``act_foot`` are hip-relative (x_mm, z_mm) actual foot positions at the
+    start/end of the step, ``prev_servo``/``act_servo`` the actual (hip, knee) servo
+    angles. ``host`` may carry a per-leg ``hip_height_mm`` (e.g. a compensation offset);
+    it is used for the interior sub-interval foot targets.
+
+    Returns (slip_mm, slipped, max_required_friction, end_vx_m_s).
+    """
+    dphase = 1.0 / gait["steps_per_cycle"]
+    subintervals = _phase_subintervals(prev_leg_phase, dphase, gait["duty"])
+    slip_mm = 0.0
+    slipped = False
+    max_required_friction = 0.0
+    vx_carry = prev_vx_m_s
+    seg_start_foot = prev_foot
+    seg_start_servo = prev_servo
+
+    for idx_sub, (p_start, p_end, seg_in_stance) in enumerate(subintervals):
+        dt_sub = ((p_end - p_start) / dphase) * dt_s
+        if idx_sub == len(subintervals) - 1:
+            seg_end_foot = act_foot
+            seg_end_servo = act_servo
+        else:
+            x_b, z_b, _ = foot_position(p_end, leg_index, gait, host)
+            a1_b, a2_b = inverse_kinematics(x_b, z_b, host)
+            cmd_leg_b = to_servo_angles(
+                leg_index, math.degrees(a1_b), math.degrees(a2_b), host
+            )
+            seg_end_servo = _step_leg_servos(
+                seg_start_servo,
+                cmd_leg_b,
+                dt_sub,
+                effective_lag_s,
+                effective_vel_deg_s,
+            )
+            b1_deg, b2_deg = from_servo_angles(
+                leg_index, seg_end_servo[0], seg_end_servo[1], host
+            )
+            seg_end_foot = forward_kinematics(
+                math.radians(b1_deg), math.radians(b2_deg), host
+            )
+
+        dx_mm = seg_end_foot[0] - seg_start_foot[0]
+        vx_m_s = (dx_mm / 1000.0) / dt_sub
+        ax_m_s2 = (vx_m_s - vx_carry) / dt_s
+        if seg_in_stance:
+            z_act_mm = seg_end_foot[1]
+            if z_act_mm <= 0.0:
+                raise ValueError(
+                    f"{scenario_name}: non-positive stance foot z ({z_act_mm:.3f} mm)"
+                )
+            mu_required = abs(seg_end_foot[0]) / z_act_mm + abs(ax_m_s2) / GRAVITY_M_S2
+            max_required_friction = max(max_required_friction, mu_required)
+            if mu == 0.0:
+                if abs(dx_mm) > 0.0:
+                    slip_mm += abs(dx_mm)
+                    slipped = True
+            elif mu_required > mu:
+                slip_mm += (1.0 - (mu / mu_required)) * abs(dx_mm)
+                slipped = True
+        vx_carry = vx_m_s
+        seg_start_foot = seg_end_foot
+        seg_start_servo = seg_end_servo
+
+    return slip_mm, slipped, max_required_friction, vx_carry
+
+
 def _build_unmeasured_and_notes(scenario, params):
     """Collect explicit 'not modelled' notes for unmeasured params and approximation limits."""
     unmeasured = {}
@@ -556,61 +630,24 @@ def run_scenario(scenario, params, host):
 
         if prev_act_feet is not None:
             for j in range(4):
-                subintervals = _phase_subintervals(prev_leg_phases[j], dphase, gait["duty"])
-                leg_slipped = False
-                seg_start_foot = prev_act_feet[j]
-                seg_start_servo = (prev_actual[2 * j], prev_actual[2 * j + 1])
-
-                for idx_sub, (p_start, p_end, seg_in_stance) in enumerate(subintervals):
-                    dt_sub = ((p_end - p_start) / dphase) * dt_s
-                    if idx_sub == len(subintervals) - 1:
-                        seg_end_foot = act_feet[j]
-                        seg_end_servo = (actual_servo[2 * j], actual_servo[2 * j + 1])
-                    else:
-                        x_b, z_b, _ = foot_position(p_end, j, gait, host)
-                        a1_b, a2_b = inverse_kinematics(x_b, z_b, host)
-                        cmd_leg_b = to_servo_angles(
-                            j, math.degrees(a1_b), math.degrees(a2_b), host
-                        )
-                        seg_end_servo = _step_leg_servos(
-                            seg_start_servo,
-                            cmd_leg_b,
-                            dt_sub,
-                            effective_lag_s,
-                            effective_vel_deg_s,
-                        )
-                        b1_deg, b2_deg = from_servo_angles(
-                            j, seg_end_servo[0], seg_end_servo[1], host
-                        )
-                        seg_end_foot = forward_kinematics(
-                            math.radians(b1_deg), math.radians(b2_deg), host
-                        )
-
-                    dx_mm = seg_end_foot[0] - seg_start_foot[0]
-                    vx_m_s = (dx_mm / 1000.0) / dt_sub
-                    ax_m_s2 = (vx_m_s - prev_vx_m_s[j]) / dt_s
-                    if seg_in_stance:
-                        z_act_mm = seg_end_foot[1]
-                        if z_act_mm <= 0.0:
-                            raise ValueError(
-                                f"{scenario['name']}: non-positive stance foot z ({z_act_mm:.3f} mm)"
-                            )
-                        mu_required = (
-                            abs(seg_end_foot[0]) / z_act_mm + abs(ax_m_s2) / GRAVITY_M_S2
-                        )
-                        max_required_friction = max(max_required_friction, mu_required)
-                        if mu == 0.0:
-                            if abs(dx_mm) > 0.0:
-                                leg_slip_mm[j] += abs(dx_mm)
-                                leg_slipped = True
-                        elif mu_required > mu:
-                            slip_fraction = 1.0 - (mu / mu_required)
-                            leg_slip_mm[j] += slip_fraction * abs(dx_mm)
-                            leg_slipped = True
-                    prev_vx_m_s[j] = vx_m_s
-                    seg_start_foot = seg_end_foot
-                    seg_start_servo = seg_end_servo
-
+                slip_mm, leg_slipped, leg_mu_required, prev_vx_m_s[j] = leg_step_slip(
+                    j,
+                    prev_leg_phases[j],
+                    prev_act_feet[j],
+                    (prev_actual[2 * j], prev_actual[2 * j + 1]),
+                    act_feet[j],
+                    (actual_servo[2 * j], actual_servo[2 * j + 1]),
+                    prev_vx_m_s[j],
+                    gait,
+                    host,
+                    dt_s,
+                    mu,
+                    effective_lag_s,
+                    effective_vel_deg_s,
+                    scenario["name"],
+                )
+                leg_slip_mm[j] += slip_mm
+                max_required_friction = max(max_required_friction, leg_mu_required)
                 if leg_slipped:
                     slip_step_count += 1
 
