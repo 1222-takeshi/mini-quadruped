@@ -108,7 +108,9 @@ def summarise(text, gap_factor=2.0, tail=0.1):
             kept.append(row)
             last = t
     if not kept:
-        raise LogError("no row with a usable time_s")
+        raise LogError(
+            "cannot aggregate log: no valid timestamps (no row with a valid time_s)"
+        )
     times = [r["time_s"] for r in kept]
     steps = [b - a for a, b in zip(times, times[1:])]
     out = [f"{k}: {v}" for k, v in sorted(meta.items())]
@@ -138,6 +140,8 @@ def summarise(text, gap_factor=2.0, tail=0.1):
         out.append(f"temp_c: start {temps[0][1]:.3f}, end {temps[-1][1]:.3f}, max "
                    f"{max(c for _, c in temps):.3f}, rise {temps[-1][1] - temps[0][1]:.3f}; "
                    f"slope {rate} (no steady-state judgement)")
+    else:
+        out.append("temp_c: no valid samples")
     for name in ["current_a"] + [c for c in LOADS if c in header]:
         values = [r[name] for r in kept if r[name] is not None]
         if not values:

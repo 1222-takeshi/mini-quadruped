@@ -32,8 +32,8 @@ class ThermalLogSyntheticE2ETest(unittest.TestCase):
         self.addCleanup(captures.cleanup)
         self.directory = Path(captures.name)
 
-    def write_capture(self, mode, load_column, rows):
-        path = self.directory / f"{mode}.csv"
+    def write_capture(self, mode, load_column, rows, filename=None):
+        path = self.directory / (filename or f"{mode}.csv")
         with path.open("w", encoding="utf-8", newline="") as capture:
             capture.write(f"# source: synthetic\n# mode: {mode}\n")
             writer = csv.writer(capture, lineterminator="\n")
@@ -116,15 +116,44 @@ class ThermalLogSyntheticE2ETest(unittest.TestCase):
             "torque_kgcm hold: n 4, mean 20.000, min 18.000, max 22.000",
         ])
 
+    def test_missing_all_temperatures_reports_no_valid_samples(self):
+        path = self.write_capture(
+            "hold",
+            "torque_kgcm",
+            (
+                (0, "", 1, 20),
+                (10, "", 2, 20),
+                (20, "", 3, 20),
+            ),
+        )
+        result = self.analyze(path)
+        self.assert_summary(result, "hold", [
+            "Rows: 3 data, 3 in time order",
+            "Cells temp_c: 3 missing, 0 invalid",
+            "temp_c: no valid samples",
+            "current_a: n 3, mean 2.000, rms 2.160, max 3.000",
+            "torque_kgcm hold: n 3, mean 20.000, min 20.000, max 20.000",
+        ])
+
     def test_malformed_or_truncated_capture_stops_without_summary(self):
         malformed = self.write_capture("hold", "torque_nm", HOLD_ROWS)
         truncated = self.write_capture("cycle", "load_raw", CYCLE_ROWS)
         capture = truncated.read_bytes()
         truncated.write_bytes(capture[:capture.index(b"0,25,0,30")])
+        no_valid_times = self.write_capture(
+            "hold",
+            "torque_kgcm",
+            (
+                ("", 25, 1, 20),
+                ("bad", 26, 2, 20),
+            ),
+            filename="no_valid_times.csv",
+        )
 
         for path, diagnostic in (
             (malformed, "error: bad header"),
-            (truncated, "error: no row with a usable time_s"),
+            (truncated, "error: cannot aggregate log: no valid timestamps"),
+            (no_valid_times, "error: cannot aggregate log: no valid timestamps"),
         ):
             with self.subTest(path=path.name):
                 result = self.analyze(path)
