@@ -71,6 +71,41 @@ class SummaryTest(unittest.TestCase):
         self.assertIn("Cells current_a: 1 missing, 0 invalid", out)
         self.assertIn("Cells torque_kgcm: 1 missing, 0 invalid", out)
 
+    def test_mixed_log_valid_times_all_temps_missing(self):
+        rows = ["0,,1.0,26", "1,,1.0,26", "2,,1.0,26"]
+        out = tl.summarise(log(rows))
+        self.assertIn("Rows: 3 data, 3 in time order", out)
+        self.assertIn("Cells temp_c: 3 missing, 0 invalid", out)
+        self.assertIn("temp_c: no valid samples", out)
+        self.assertIn("current_a: n 3, mean 1.000, rms 1.000, max 1.000", out)
+        self.assertIn("torque_kgcm hold: n 3, mean 26.000, min 26.000, max 26.000", out)
+        self.assertEqual(out[-2:], list(tl.FOOTER))
+        self.assertIsNone(re.search(r"\b(PASS|FAIL|OK)\b", "\n".join(out), re.I))
+
+    def test_no_valid_temp_c_with_invalid_and_unusable_time_rows(self):
+        rows = ["0,nan,1.0,26", "1,bad,2.0,26", ",25,1.0,26", "2,,3.0,26"]
+        out = tl.summarise(log(rows))
+        self.assertIn("Rows: 4 data, 3 in time order", out)
+        self.assertIn("Cells time_s: 1 missing, 0 invalid", out)
+        self.assertIn("Cells temp_c: 1 missing, 2 invalid", out)
+        self.assertIn("temp_c: no valid samples", out)
+        self.assertIn("current_a: n 3, mean 2.000, rms 2.160, max 3.000", out)
+        self.assertEqual(out[-2:], list(tl.FOOTER))
+
+    def test_no_valid_timestamps_explains_aggregation_impossible(self):
+        cases = [
+            log([]),
+            log([",25,1,26", "x,26,1,26", "nan,27,1,26", "inf,28,1,26"]),
+        ]
+        for text in cases:
+            with self.subTest(text=text):
+                with self.assertRaises(tl.LogError) as ctx:
+                    tl.summarise(text)
+                msg = str(ctx.exception)
+                self.assertIn("cannot aggregate", msg)
+                self.assertIn("no valid timestamps", msg)
+                self.assertIn("time_s", msg)
+
     def test_time_backwards_duplicate_and_missing(self):
         rows = ["0,25,1,26", "1,26,1,26", "1,26,1,26", "0.5,26,1,26", ",27,1,26", "2,27,1,26"]
         out = tl.summarise(log(rows))  # data rows start on line 4
@@ -125,6 +160,30 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(tl.main([str(good)]), 0)
                 self.assertEqual(tl.main([str(bad)]), 1)
                 self.assertEqual(tl.main([str(Path(d) / "absent.csv")]), 1)
+
+    def test_cli_missing_temp_and_no_valid_timestamps(self):
+        with tempfile.TemporaryDirectory() as d:
+            no_temp = Path(d) / "no_temp.csv"
+            no_time = Path(d) / "no_time.csv"
+            no_temp.write_text(log(["0,,1.0,26", "1,,1.0,26"]), encoding="utf-8")
+            no_time.write_text(log([",25,1.0,26", "bad,26,1.0,26"]), encoding="utf-8")
+
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = tl.main([str(no_temp)])
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr.getvalue(), "")
+            lines = stdout.getvalue().splitlines()
+            self.assertIn("temp_c: no valid samples", lines)
+            self.assertEqual(lines[-2:], list(tl.FOOTER))
+
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = tl.main([str(no_time)])
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertIn("cannot aggregate", stderr.getvalue())
+            self.assertIn("no valid timestamps", stderr.getvalue())
 
 
 if __name__ == "__main__":
