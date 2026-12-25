@@ -79,6 +79,32 @@ class PostureLogStatsTest(unittest.TestCase):
         self.assertIn("Pitch RMS change: undefined (baseline RMS is zero)\n", result.stdout)
         self.assertIn("Roll RMS change: undefined (baseline RMS is zero)\n", result.stdout)
 
+    def test_zero_baseline_pitch_rms_computes_roll_change(self):
+        base = self.log("zero_pitch.txt", "P 0 R 4\n" * 3)
+        trial = self.log("trial.txt", "P 1 R 2\n" * 3)
+        result = run_tool(base, trial)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(
+            result.stdout.endswith(
+                "Pitch RMS change: undefined (baseline RMS is zero)\n"
+                "Roll RMS change: -50.00%\n"
+            ),
+            result.stdout,
+        )
+
+    def test_zero_baseline_roll_rms_computes_pitch_change(self):
+        base = self.log("zero_roll.txt", "P 4 R 0\n" * 3)
+        trial = self.log("trial.txt", "P 2 R 1\n" * 3)
+        result = run_tool(base, trial)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(
+            result.stdout.endswith(
+                "Pitch RMS change: -50.00%\n"
+                "Roll RMS change: undefined (baseline RMS is zero)\n"
+            ),
+            result.stdout,
+        )
+
     def test_peaks_use_absolute_values(self):
         self.assertStats(pls.read_stats(self.log("neg.txt", "P -5 R 1\nP 3 R -7\n")),
                          2, (34 / 2) ** 0.5, (50 / 2) ** 0.5, 5.0, 7.0)
