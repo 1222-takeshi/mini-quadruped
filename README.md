@@ -7,6 +7,19 @@ two per leg, driven by an Arduino Nano (clone) through a PCA9685 PWM
 driver. A trot gait comes first. It is a miniature nod to a transformable
 hexapod robot from the author's graduate research.
 
+## Documentation
+
+- [docs/PRINT_PACKAGE.md](docs/PRINT_PACKAGE.md) - print list and FlashPrint settings (Japanese).
+- [docs/PRINT_PACKAGE_EN.md](docs/PRINT_PACKAGE_EN.md) - holiday print package English summary.
+- [docs/ASSEMBLY_STEPS.md](docs/ASSEMBLY_STEPS.md) - holiday assembly steps (Japanese).
+- [docs/ASSEMBLY.md](docs/ASSEMBLY.md) - frame print and assembly guide.
+- [docs/BRINGUP.md](docs/BRINGUP.md) - power rules, bring-up, calibration, and bench test procedures.
+- [docs/CAD_V1_MEASUREMENTS.md](docs/CAD_V1_MEASUREMENTS.md) - MG90S measurement checklist for CAD v1 (Japanese).
+- [docs/MIXED_SERVO_REHEARSAL.md](docs/MIXED_SERVO_REHEARSAL.md) - mixed-servo rehearsal record template (Japanese).
+- [docs/SESSION1.md](docs/SESSION1.md) - Session 1 hardware runbook (arrival inspection to first stand).
+- [docs/POSTURE.md](docs/POSTURE.md) - MPU-6050 posture evaluation plan.
+- [docs/LARGE_QUADRUPED.md](docs/LARGE_QUADRUPED.md) - dog-scale large quadruped concept and rough design.
+
 ## Hardware
 
 | Role | Part |
