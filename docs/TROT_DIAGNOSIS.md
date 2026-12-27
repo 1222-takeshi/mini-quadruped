@@ -74,11 +74,13 @@ time and does not merge data across runs.
    `step_error: null` and `nan_or_inf_state: false`, matches the dynamics total
    mass (`0.3172` kg), and matches the C++ `foot_position` reference at row 0
    to ~1.4e-14 mm.
-2. **Upright start height followed by inversion.** At the end of the 0.5 s
-   hold (`position_at_gait_start_m`), base height is 0.0967 m (close to the
-   0.095 m nominal hip height). By the end of the 5 gait cycles, base height is
-   0.050 m and `final_tilt_deg` is 179.83 deg, confirming the model flipped
-   upside down and translated by (-0.075 m, -0.161 m) in XY.
+2. **Upright start height followed by inversion.** Immediately after the first
+   gait step following the 0.5 s hold (`position_at_gait_start_m`, captured at
+   `s == settle_steps` after `mj_step` in `tools/mujoco_feasibility.py`), base
+   height is 0.0967 m (close to the 0.095 m nominal hip height). By the end of
+   the 5 gait cycles, base height is 0.050 m and `final_tilt_deg` is 179.83 deg,
+   confirming the model flipped upside down and translated by (-0.075 m,
+   -0.161 m) in XY.
 3. **All four aggregate anomaly indicators are nonzero or true.** Across the
    run as a whole: `targets_outside_joint_range` is `true`, actuators are
    saturated in 93.97% of steps, `max_joint_tracking_error_rad` reaches
@@ -116,13 +118,16 @@ the **cause** of the fall from **after-effects** of lying inverted on the floor:
   (e.g. insufficient actuator authority or abrupt command change) from post-fall
   obstruction when the inverted robot's legs are blocked by the floor.
 - **Foot-floor contact shortage (0.001–0.002 per leg) and non-foot contacts
-  (23,916 points):** Once the robot is upside down, feet no longer touch the
-  floor and non-foot links accumulate floor contact points on every remaining
-  step (with multiple points possible per step). Although the aggregate shows
-  contact was also far below 1,000 steps during the hold, it cannot separate
-  hold-phase contact chatter/bouncing, micro-clearance (note gait-start height
-  0.0967 m vs 0.095 m nominal), early gait slip/liftoff, and post-inversion
-  non-foot contact.
+  (23,916 points):** A plausible hypothesis is that after inversion, foot
+  contact ceases and non-foot links accumulate floor contact points on every
+  remaining step (with multiple points possible per step); however, this is a
+  hypothesis rather than a recorded fact, because the whole-run aggregates do
+  not record per-step contacts and cannot confirm whether foot contact ceased
+  after inversion or whether non-foot contact occurred on every remaining step.
+  Although the aggregate shows contact was also far below 1,000 steps during
+  the hold, it cannot separate hold-phase contact chatter/bouncing,
+  micro-clearance (note gait-start height 0.0967 m vs 0.095 m nominal), early
+  gait slip/liftoff, and post-inversion non-foot contact.
 - **Out-of-range gait targets (`targets_outside_joint_range: true`):** Only a
   boolean flag (at 1e-9 rad tolerance against the URDF servo range rounded to
   0.1 deg) is recorded. The file does not record which joints exceed range, the
@@ -260,23 +265,43 @@ containing five sections:
 
 Applying the computations above to the single recorded file
 [mujoco_feasibility_result.json](../simulation/mujoco_feasibility_result.json)
-yields only exact values from the file and their direct arithmetic conversions:
+yields the recorded values and derived quantities below. Shortened display
+numbers are explicitly labeled as rounded, and step counts obtained by
+multiplying stored floating-point fractions by `steps_completed` (17,000) are
+approximations rather than recorded integers. Exact integer counts cannot be
+guaranteed from stored fractions alone (due to floating-point rounding, and
+because an aborted run with `nan_or_inf_state: true` can have fewer recorded
+samples than `steps_completed`); the analyser should therefore treat exact
+integer recovery as unavailable from fractions alone unless raw integer counts
+are added to the JSON, and when estimating counts from fractions it should
+compute `fraction * steps_completed`, verify `nan_or_inf_state` is `false` and
+`step_error` is `null`, check that the product lies within a tight
+floating-point tolerance of an integer before applying `round(...)`, and label
+the result as an approximate reconstructed count (or report only the unrounded
+float if outside tolerance):
 
-- **Step accounting:** `hold_steps = 1,000` (5.88% of 17,000),
-  `gait_steps = 16,000` (94.12% of 17,000), total `17,000 == steps_requested == steps_completed`.
+- **Step accounting:** `hold_steps = 1,000` (5.88% of 17,000, rounded),
+  `gait_steps = 16,000` (94.12% of 17,000, rounded), total
+  `17,000 == steps_requested == steps_completed` (exact).
 - **Endpoints:** `position_at_gait_start_m[2] - 0.095 = +0.001723 m`
-  (`+1.72 mm`); height change from gait start to end `-0.046650 m`;
-  `displacement_xy_m` matches `end_xy - start_xy` (`-0.075484 m`, `-0.160729 m`);
-  `final_tilt_deg = 179.83 deg`.
-- **Foot contacts:** FL 29 steps, FR 17 steps, RL 16 steps, RR 28 steps
-  (sum 90 foot-contact-steps; `90 / 17000 = 0.005294`, matching
-  `foot_contact_count_mean`); diagonal sums FL+RR = 57 vs FR+RL = 33;
-  front FL+FR = 46 vs rear RL+RR = 44; left FL+RL = 45 vs right FR+RR = 45;
-  every leg's total contact count (16–29) is far below `hold_steps` (1,000).
-- **Non-foot contacts:** `23,916` total contact points (`1.41` contact points
-  per step averaged over 17,000 steps; step count unknown).
-- **Actuator saturation:** `15,975` saturated steps and `1,025` unsaturated
-  steps (step indices and joint identities unknown).
+  (`+1.72 mm`, both rounded from `+0.0017230029529566177 m`); height change
+  from gait start to end `-0.046650 m` (rounded from `-0.046649753912392365 m`);
+  `displacement_xy_m` matches `end_xy - start_xy` (`-0.075484 m`, `-0.160729 m`,
+  rounded from `-0.07548378620550683 m`, `-0.16072859160770647 m`);
+  `final_tilt_deg = 179.82694478279092 deg` (`179.83 deg`, rounded).
+- **Foot contacts (approximate counts reconstructed from stored fractions via
+  `round(fraction * 17000)`):** FL ~29 steps, FR ~17 steps, RL ~16 steps,
+  RR ~28 steps (sum ~90 foot-contact-steps; `90 / 17000 = 0.005294`, rounded
+  from `0.005294117647058823`, matching `foot_contact_count_mean`); approximate
+  diagonal sums FL+RR = 57 vs FR+RL = 33; front FL+FR = 46 vs rear RL+RR = 44;
+  left FL+RL = 45 vs right FR+RR = 45; every leg's approximate total contact
+  count (16–29) is far below `hold_steps` (1,000).
+- **Non-foot contacts:** `23,916` total contact points (exact recorded integer;
+  `1.41` contact points per step averaged over 17,000 steps, rounded from
+  `1.4068235294117648`; step count unknown).
+- **Actuator saturation (approximate counts reconstructed from stored fraction
+  via `round(fraction * 17000)`):** ~`15,975` saturated steps and ~`1,025`
+  unsaturated steps (step indices and joint identities unknown).
 - **Causal attribution:** All four hypotheses remain
   `indeterminate_from_aggregate` because no per-step time ordering is recorded.
 
