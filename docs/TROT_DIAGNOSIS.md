@@ -1,0 +1,342 @@
+# MuJoCo Trot Fall — Offline Diagnosis Design
+
+**Status: Design only — not implemented.** This document designs an offline
+diagnosis workflow for why the recorded MuJoCo trot run ends inverted, based
+solely on the recorded facts in
+[PHYSICS_SIM_FEASIBILITY.md](PHYSICS_SIM_FEASIBILITY.md) and
+[mujoco_feasibility_result.json](../simulation/mujoco_feasibility_result.json).
+It defines no pass/fail criteria, runs no new simulations, and does not merge
+data across runs.
+
+## Recorded Basis and Assumptions
+
+### Single recorded run
+
+All numerical values below come from the single committed MuJoCo 4.2.0 run in
+[mujoco_feasibility_result.json](../simulation/mujoco_feasibility_result.json)
+and its description in
+[PHYSICS_SIM_FEASIBILITY.md](PHYSICS_SIM_FEASIBILITY.md):
+
+| item | recorded value |
+|---|---|
+| MuJoCo version | 4.2.0 |
+| model bodies / actuators (`nbody` / `nu`) | 10 / 8 |
+| model loads (`loads`) | `true` |
+| total mass (`total_mass_kg`) | 0.3172 kg (`0.31720000000000004`) |
+| FK error vs C++ `foot_position` at row 0 (`fk_max_error_mm_row0`) | ~1.4e-14 mm (`1.4210854715202004e-14`) |
+| gait configuration (`gait_params`) | `steps_per_cycle`: 40, `hip_height_mm`: 95.0, `stride_mm`: 36.0, `duty`: 0.5, `knee_offset_deg`: -25.0 |
+| timing (`settle_s`, `cycle_s`, `cycles`, `timestep_s`) | 0.5 s hold, 1.6 s per cycle, 5 cycles, 0.0005 s (0.5 ms) timestep |
+| steps (`steps_completed` / `steps_requested`) | 17,000 / 17,000; `step_error`: `null`; `nan_or_inf_state`: `false` |
+| base position at gait start (`position_at_gait_start_m`) | `[-0.003255, -0.000138, 0.096723]` m |
+| base position at end (`position_at_end_m`) | `[-0.078739, -0.160866, 0.050073]` m |
+| XY displacement over gait (`displacement_xy_m`) | `[-0.075484, -0.160729]` m (-0.075 m, -0.161 m) |
+| final base height (`final_base_height_m`) | 0.050 m (`0.050073` m vs 0.095 m nominal hip height) |
+| final tilt from vertical (`final_tilt_deg`) | 179.83 deg (`179.826945` deg, flipped / upside down) |
+| mean feet in floor contact (`foot_contact_count_mean`, min / max) | 0.005294 (min 0, max 4) |
+| per-leg floor-contact fraction (`foot_contact_fraction_per_leg`) | FL `0.001706`, FR `0.001000`, RL `0.000941`, RR `0.001647` (0.001–0.002) |
+| non-foot floor contact points summed over steps | 23,916 (accumulated contact points across all steps; multiple points can occur in one step) |
+| gait targets outside joint range (`targets_outside_joint_range`) | `true` (flagged at 1e-9 rad tolerance against URDF servo range rounded to 0.1 deg; excess magnitude not measured) |
+| max joint tracking error (`max_joint_tracking_error_rad`) | 0.247 rad (`0.247033` rad) |
+| steps with at least one saturated actuator (`fraction_steps_with_saturated_actuator`) | 93.97% (`0.939706`) at 0.177 N m force limit |
+
+### Modeling assumptions (not measurements)
+
+As recorded in [PHYSICS_SIM_FEASIBILITY.md](PHYSICS_SIM_FEASIBILITY.md), the
+run relies on unmeasured assumptions:
+
+- **Actuators and servo limits:** Force limit 0.177 N m (from
+  `servo_effort_limit` in `simulation/dynamics_params.json`), PD gains
+  `kp = 1.0` N m/rad and `kv = 0.03` N m s/rad chosen for integration
+  stability, servo lag unmeasured, and no servo model (including velocity
+  limits) beyond a force-limited PD position actuator. Servo force and velocity
+  limits are assumptions, not hardware measurements.
+- **Contacts and joints:** Foot sphere radius 3 mm, floor friction 1.0, and no
+  joint damping, joint friction, or foot restitution.
+- **Inertial properties:** Masses are estimates and link inertias are
+  uniform-box estimates matching the URDF.
+
+### Single-run boundary
+
+[PHYSICS_SIM_FEASIBILITY.md](PHYSICS_SIM_FEASIBILITY.md) briefly mentions two
+other runs that have no committed JSON outputs (an earlier 1 ms timestep run
+that saturated continuously, and a run with the force limit removed that went
+numerically unstable). This design operates strictly on one result file at a
+time and does not merge data across runs.
+
+---
+
+## 1. What the Existing Aggregate Result Can and Cannot Distinguish
+
+### What the existing aggregate result establishes
+
+1. **No loader failure, numerical blow-up, or static FK mismatch at row 0.**
+   The model loads (`loads: true`), completes all 17,000/17,000 steps with
+   `step_error: null` and `nan_or_inf_state: false`, matches the dynamics total
+   mass (`0.3172` kg), and matches the C++ `foot_position` reference at row 0
+   to ~1.4e-14 mm.
+2. **Upright start height followed by inversion.** Immediately after the first
+   gait step following the 0.5 s hold (`position_at_gait_start_m`, captured at
+   `s == settle_steps` after `mj_step` in `tools/mujoco_feasibility.py`), base
+   height is 0.0967 m (close to the 0.095 m nominal hip height). By the end of
+   the 5 gait cycles, base height is 0.050 m and `final_tilt_deg` is 179.83 deg,
+   confirming the model flipped upside down and translated by (-0.075 m,
+   -0.161 m) in XY.
+3. **All four aggregate anomaly indicators are nonzero or true.** Across the
+   run as a whole: `targets_outside_joint_range` is `true`, actuators are
+   saturated in 93.97% of steps, `max_joint_tracking_error_rad` reaches
+   0.247 rad, per-leg foot floor-contact fractions are 0.001–0.002, and
+   23,916 non-foot floor contact points accumulate.
+4. **Foot contact was already scarce even relative to the hold phase.** Exact
+   arithmetic from the recorded timing gives `0.5 / 0.0005 = 1,000` hold steps
+   (5.88% of 17,000) and `5 * 1.6 / 0.0005 = 16,000` gait steps (94.12% of
+   17,000). Multiplying each leg's recorded contact fraction by 17,000 yields
+   29 (FL), 17 (FR), 16 (RL), and 28 (RR) contact steps across the entire run
+   (90 foot-contact-steps summed over 4 legs, matching
+   `90 / 17000 = 0.005294117647058823`). Because 16–29 steps per leg is far
+   below the 1,000-step hold phase, post-inversion airtime alone cannot account
+   for all missing foot contact: continuous 4-foot floor contact did not persist
+   through the hold phase either, even though `foot_contact_count_max` reached
+   4 at least once.
+
+### What the existing aggregate result cannot distinguish (cause vs after-effect)
+
+Every behavioral metric in
+[mujoco_feasibility_result.json](../simulation/mujoco_feasibility_result.json)
+is either a whole-run aggregate over 17,000 steps or an endpoint snapshot. As a
+result, it cannot establish **temporal order** and therefore cannot separate
+the **cause** of the fall from **after-effects** of lying inverted on the floor:
+
+- **Actuator saturation (93.97% of steps):** Converting `0.9397058823529412`
+  over 17,000 steps gives 15,975 saturated steps and 1,025 unsaturated steps.
+  While 1,025 is numerically close to the 1,000 hold steps, the aggregate JSON
+  does not record *which* steps were saturated or *which* actuator(s) hit
+  0.177 N m. It cannot distinguish saturation that preceded and caused tipping
+  from saturation caused afterward by limbs pressing into the floor or chassis
+  while the open-loop gait continued for 5 cycles.
+- **Joint tracking error (0.247 rad max):** This is a single maximum over all
+  8 joints and all 17,000 steps. It cannot separate pre-fall tracking lag
+  (e.g. insufficient actuator authority or abrupt command change) from post-fall
+  obstruction when the inverted robot's legs are blocked by the floor.
+- **Foot-floor contact shortage (0.001–0.002 per leg) and non-foot contacts
+  (23,916 points):** A plausible hypothesis is that after inversion, foot
+  contact ceases and non-foot links accumulate floor contact points on every
+  remaining step (with multiple points possible per step); however, this is a
+  hypothesis rather than a recorded fact, because the whole-run aggregates do
+  not record per-step contacts and cannot confirm whether foot contact ceased
+  after inversion or whether non-foot contact occurred on every remaining step.
+  Although the aggregate shows contact was also far below 1,000 steps during
+  the hold, it cannot separate hold-phase contact chatter/bouncing,
+  micro-clearance (note gait-start height 0.0967 m vs 0.095 m nominal), early
+  gait slip/liftoff, and post-inversion non-foot contact.
+- **Out-of-range gait targets (`targets_outside_joint_range: true`):** Only a
+  boolean flag (at 1e-9 rad tolerance against the URDF servo range rounded to
+  0.1 deg) is recorded. The file does not record which joints exceed range, the
+  exceedance size, whether joint stops are struck before tipping, or whether
+  the excess is negligible rounding noise.
+- **Phase, timing, and tipping direction:** Only gait-start and end base
+  positions plus final tilt are recorded. The file cannot show at which step
+  or gait phase tilt first diverged, whether the disturbance began at the
+  hold-to-gait transition (`t = 0.5 s`) or at a diagonal stance/swing
+  switch (`duty = 0.5`), or which axis (roll, pitch, or diagonal) tipped first.
+- **Simulation assumptions vs hardware gait:** Because gains, force/velocity
+  limits, contact parameters, and inertias are unmeasured assumptions, even
+  resolving the MuJoCo causal chain does not determine whether the gait works
+  on physical hardware.
+
+---
+
+## 2. Diagnostic Hypotheses and Separating Observables
+
+| Hypothesis | Relevant recorded facts | Observable that separates cause from after-effect | Availability in current artifacts |
+|---|---|---|---|
+| **Out-of-range gait targets** — Commanded angles exceed model joint limits, triggering hard joint-stop impulses or sustained clamping error. | `targets_outside_joint_range: true` (1e-9 rad tolerance against URDF range rounded to 0.1 deg; magnitude not measured). | Per-joint target exceedance beyond `[q_min, q_max]`, joint-limit constraint force, and step index of first exceedance / stop impact compared against the step index of first tilt divergence and first non-foot floor contact. | **Partially recorded (boolean only); needs new time-series output** to measure magnitude, identify joints, and order stop contact relative to tipping. |
+| **Actuator saturation** — One or more joints hit the 0.177 N m limit (or lack authority under assumed `kp`/`kv` and unmeasured servo force/velocity limits) *before* tipping, causing leg collapse or unrecoverable lag. | `fraction_steps_with_saturated_actuator: 0.9397` (15,975 / 17,000 steps); `max_joint_tracking_error_rad: 0.247` rad; force limit 0.177 N m, `kp = 1.0`, `kv = 0.03`, velocity limit and lag unmeasured. | Per-actuator force `actuator_force[j](t)`, per-actuator saturation flag, and per-joint tracking error `q_cmd[j](t) - q[j](t)` evaluated strictly *before* tilt diverges from its hold baseline and *before* first non-foot floor contact. | **Aggregate only; needs new time-series output** to separate pre-fall saturation/lag from post-inversion saturation and identify which joints saturate first. |
+| **Foot-floor contact shortage** — Feet fail to maintain continuous support (chatter/bounce from non-compliant stance targeting or contact parameters, clearance, or slip) *before* inversion. | `foot_contact_fraction_per_leg`: 0.00094–0.00171 (16–29 steps/leg vs 1,000 hold steps); `foot_contact_count_mean`: 0.00529 (min 0, max 4); `non_foot_floor_contact_points_summed_over_steps`: 23,916; `position_at_gait_start_m[2]`: 0.0967 m; 3 mm foot sphere, friction 1.0, no restitution assumed. | Per-leg floor-contact boolean, foot vertical gap/height relative to floor (`z_foot`), foot ground-reaction normal force (and tangential force/slip), and per-step `non_foot_floor_contact_count` across the hold (`t <= 0.5 s`) and early gait *before* tilt diverges. | **Aggregate hints at hold-phase shortage (16–29 steps < 1,000 hold steps), but cause vs after-effect is unresolved; needs new time-series output** to distinguish chatter, clearance, slip, and post-fall absence of contact. |
+| **Gait phase / timing** — Instability is triggered by the hold-to-gait transition (`t = 0.5 s`), a diagonal stance/swing handover (`duty = 0.5`), or open-loop timing (`cycle_s = 1.6 s`, 40 samples/cycle linearly interpolated) without posture feedback. | `settle_s`: 0.5 s, `cycle_s`: 1.6 s, `cycles`: 5, `duty`: 0.5, `steps_per_cycle`: 40; `position_at_gait_start_m` z = 0.0967 m; `final_base_height_m` = 0.050 m; `final_tilt_deg` = 179.83 deg; `displacement_xy_m` = (-0.075, -0.161) m. | Base attitude (roll, pitch, yaw, tilt from vertical), angular velocity, and base position `(x, y, z)` aligned to gait phase (`hold` vs `gait`, cycle phase `0..1`, and commanded stance/swing per leg) to identify the exact phase and axis of initial divergence. | **Not recorded (endpoints only); needs new time-series output** to locate divergence onset in phase and identify the tipping axis. |
+
+**Cross-cutting note:** All four hypotheses are evaluated *within this MuJoCo
+configuration*. Separating them establishes the causal sequence inside the
+simulator (earliest occurrence of target exceedance, saturation, contact loss,
+tilt departure, and non-foot contact); it does not replace measuring hardware
+servo force/velocity limits, lag, contact properties, or inertias.
+
+---
+
+## 3. Design: Offline Analyser for the Existing Result JSON (Not Implemented)
+
+> **Not implemented.** This section specifies a standalone, read-only offline
+> analyser that consumes only an existing result JSON file. No script is added
+> in this change, and the analyser never invokes MuJoCo, never compiles or runs
+> `software/gait.cpp`, and never runs new simulations.
+
+### Scope and constraints
+
+- **Single-file, read-only input:** Reads exactly one result JSON matching the
+  schema of
+  [mujoco_feasibility_result.json](../simulation/mujoco_feasibility_result.json).
+  It does not accept or merge multiple run files.
+- **No simulation execution:** Performs only schema validation, arithmetic
+  cross-checks, and structured reporting on already-recorded numbers.
+- **No pass/fail criteria:** Emits descriptive facts, exact derived counts, and
+  explicit indeterminacy statements—never a pass/fail verdict or invented
+  threshold.
+
+### Inputs
+
+- **Required input:** Path to one JSON file containing the recorded schema:
+  - Run metadata and configuration: `mujoco_version`, `gait_params`
+    (`steps_per_cycle`, `hip_height_mm`, `stride_mm`, `duty`,
+    `knee_offset_deg`), `cycle_s`, `cycles`, `settle_s`, `timestep_s`, `nbody`,
+    `nu`.
+  - Execution and model checks: `loads`, `total_mass_kg`,
+    `fk_max_error_mm_row0`, `steps_requested`, `steps_completed`, `step_error`,
+    `nan_or_inf_state`.
+  - Aggregate outcomes: `targets_outside_joint_range`,
+    `foot_contact_count_mean`, `foot_contact_count_min`,
+    `foot_contact_count_max`, `foot_contact_fraction_per_leg`
+    (`FL`, `FR`, `RL`, `RR`),
+    `non_foot_floor_contact_points_summed_over_steps`,
+    `position_at_gait_start_m`, `position_at_end_m`, `displacement_xy_m`,
+    `final_base_height_m`, `final_tilt_deg`, `max_joint_tracking_error_rad`,
+    `fraction_steps_with_saturated_actuator`.
+- **Missing or malformed fields:** Report missing keys or unexpected types
+  explicitly and exit with an error rather than substituting default numbers.
+
+### Processing steps (existing JSON only)
+
+1. **Run accounting and integrity cross-checks:**
+   - Compute `hold_steps = settle_s / timestep_s`,
+     `gait_steps = cycles * cycle_s / timestep_s`, and
+     `expected_steps = hold_steps + gait_steps`; compare against
+     `steps_requested` and `steps_completed`.
+   - Echo `loads`, `step_error`, `nan_or_inf_state`, `total_mass_kg`, and
+     `fk_max_error_mm_row0`.
+2. **Endpoint geometry consistency:**
+   - Compare `displacement_xy_m` against
+     `position_at_end_m[0:2] - position_at_gait_start_m[0:2]`.
+   - Compare `final_base_height_m` against `position_at_end_m[2]`, and report
+     height change `final_base_height_m - position_at_gait_start_m[2]` plus
+     start-height offset `position_at_gait_start_m[2] - hip_height_mm / 1000`.
+   - Echo `final_tilt_deg`.
+3. **Exact count conversions over `steps_completed`:**
+   - Convert `foot_contact_fraction_per_leg` to step counts
+     (`fraction * steps_completed`) for `FL`, `FR`, `RL`, `RR`, verify their
+     sum divided by `steps_completed` matches `foot_contact_count_mean`, and
+     report diagonal (`FL + RR` vs `FR + RL`), front/rear (`FL + FR` vs
+     `RL + RR`), and left/right (`FL + RL` vs `FR + RR`) contact-step sums.
+   - Compare each leg's contact fraction against the hold-phase share
+     `hold_steps / steps_completed` to flag whether total contact steps are
+     smaller than the hold phase alone.
+   - Compute mean non-foot contact points per step
+     `non_foot_floor_contact_points_summed_over_steps / steps_completed`,
+     explicitly labeling the result as contact points per step (not a fraction
+     of steps, since multiple contact points can occur in one step).
+   - Convert `fraction_steps_with_saturated_actuator` to saturated step count
+     and unsaturated step count (`steps_completed - saturated_steps`), printing
+     them alongside `hold_steps` and `gait_steps` with an explicit note that
+     the JSON does not identify *which* steps were saturated.
+4. **Descriptive hypothesis summary:**
+   - Map each of the four hypotheses in Section 2 to its recorded fields from
+     this JSON, state what is observed, and mark causal attribution as
+     `indeterminate_from_aggregate` with the exact missing time-series
+     observable.
+
+### Outputs
+
+The analyser emits a deterministic report (plain text / Markdown to stdout and
+optionally a structured JSON summary without modifying the input file)
+containing five sections:
+
+1. `run_metadata`: echoed config, MuJoCo version, and input file path.
+2. `accounting`: step-budget breakdown (`hold_steps`, `gait_steps`,
+   `steps_requested`, `steps_completed`) and model/numerical integrity fields.
+3. `endpoints`: start/end positions, verified XY displacement, height deltas,
+   and final tilt.
+4. `derived_counts`: per-leg contact step counts and pair sums, contact
+   fraction vs hold-phase share, non-foot contact points per step, and
+   saturated vs unsaturated step counts.
+5. `hypothesis_status_and_limitations`: descriptive evidence per hypothesis
+   (no pass/fail labels), explicit list of cause-vs-after-effect ambiguities
+   that require time-series logging, and reminder that actuator gains,
+   servo force/velocity limits, contact properties, and inertias are unmeasured
+   assumptions.
+
+### Expected summary on the recorded run (arithmetic illustration)
+
+Applying the computations above to the single recorded file
+[mujoco_feasibility_result.json](../simulation/mujoco_feasibility_result.json)
+yields the recorded values and derived quantities below. Shortened display
+numbers are explicitly labeled as rounded, and step counts obtained by
+multiplying stored floating-point fractions by `steps_completed` (17,000) are
+approximations rather than recorded integers. Exact integer counts cannot be
+guaranteed from stored fractions alone (due to floating-point rounding, and
+because an aborted run with `nan_or_inf_state: true` can have fewer recorded
+samples than `steps_completed`); the analyser should therefore treat exact
+integer recovery as unavailable from fractions alone unless raw integer counts
+are added to the JSON, and when estimating counts from fractions it should
+compute `fraction * steps_completed`, verify `nan_or_inf_state` is `false` and
+`step_error` is `null`, check that the product lies within a tight
+floating-point tolerance of an integer before applying `round(...)`, and label
+the result as an approximate reconstructed count (or report only the unrounded
+float if outside tolerance):
+
+- **Step accounting:** `hold_steps = 1,000` (5.88% of 17,000, rounded),
+  `gait_steps = 16,000` (94.12% of 17,000, rounded), total
+  `17,000 == steps_requested == steps_completed` (exact).
+- **Endpoints:** `position_at_gait_start_m[2] - 0.095 = +0.001723 m`
+  (`+1.72 mm`, both rounded from `+0.0017230029529566177 m`); height change
+  from gait start to end `-0.046650 m` (rounded from `-0.046649753912392365 m`);
+  `displacement_xy_m` matches `end_xy - start_xy` (`-0.075484 m`, `-0.160729 m`,
+  rounded from `-0.07548378620550683 m`, `-0.16072859160770647 m`);
+  `final_tilt_deg = 179.82694478279092 deg` (`179.83 deg`, rounded).
+- **Foot contacts (approximate counts reconstructed from stored fractions via
+  `round(fraction * 17000)`):** FL ~29 steps, FR ~17 steps, RL ~16 steps,
+  RR ~28 steps (sum ~90 foot-contact-steps; `90 / 17000 = 0.005294`, rounded
+  from `0.005294117647058823`, matching `foot_contact_count_mean`); approximate
+  diagonal sums FL+RR = 57 vs FR+RL = 33; front FL+FR = 46 vs rear RL+RR = 44;
+  left FL+RL = 45 vs right FR+RR = 45; every leg's approximate total contact
+  count (16–29) is far below `hold_steps` (1,000).
+- **Non-foot contacts:** `23,916` total contact points (exact recorded integer;
+  `1.41` contact points per step averaged over 17,000 steps, rounded from
+  `1.4068235294117648`; step count unknown).
+- **Actuator saturation (approximate counts reconstructed from stored fraction
+  via `round(fraction * 17000)`):** ~`15,975` saturated steps and ~`1,025`
+  unsaturated steps (step indices and joint identities unknown).
+- **Causal attribution:** All four hypotheses remain
+  `indeterminate_from_aggregate` because no per-step time ordering is recorded.
+
+---
+
+## 4. Follow-Up: Time-Series Output for a Future Instrumented Run
+
+**Separate follow-up (not part of the JSON-only analyser above, and not
+implemented here).** To separate cause from after-effect in a future simulation
+run, the runner should emit one self-contained time-series artifact paired with
+the summary JSON of that same run. Each time-series file must remain bound to
+a single run (including a copy of the run configuration, `timestep_s`,
+`mujoco_version`, and assumed actuator/contact parameters) and must not be
+merged across runs.
+
+### Recommended per-step fields
+
+| Signal group | Per-step fields | Diagnostic separation enabled |
+|---|---|---|
+| **Step & phase** | `step`, `time_s`, `phase` (`hold` or `gait`), `cycle_index`, `cycle_phase` (0 to 1), commanded stance/swing flag per leg (`FL`, `FR`, `RL`, `RR`) | Aligns every event to the hold phase, the `t = 0.5 s` transition, and the diagonal `duty = 0.5` gait cycle. |
+| **Base state** | Base position `(x, y, z)` (m), orientation (quaternion plus roll, pitch, yaw, and tilt from vertical in deg), linear velocity `(vx, vy, vz)` (m/s), angular velocity `(wx, wy, wz)` (rad/s) | Locates the earliest step where base height or tilt diverges from its hold-phase baseline and identifies the tipping axis (roll, pitch, or diagonal). |
+| **Joints & limits** (all 8 joints, named by leg and hip/knee) | Commanded angle `q_cmd` (rad), measured angle `q` (rad), joint velocity `qd` (rad/s), tracking error `q_cmd - q` (rad), signed exceedance outside `[q_min, q_max]` (rad), joint-limit constraint force | Quantifies `targets_outside_joint_range`, identifies affected joints, and separates pre-fall joint-stop impact or tracking lag from post-fall floor obstruction. |
+| **Actuators** (all 8 actuators) | Applied force/torque `actuator_force` (N m), per-actuator force-limit saturation boolean | Shows whether saturation begins before or after tilt divergence and identifies which joint(s) saturate first. |
+| **Contacts** (4 feet + non-foot bodies) | Per-leg floor-contact boolean, foot vertical height/gap relative to floor `z_foot` (m), foot ground-reaction normal force (N) and tangential force (N), `non_foot_floor_contact_count`, and identifier of non-foot body/geom contacting the floor | Separates hold-phase bouncing/chatter or micro-clearance from gait-onset slip/liftoff and identifies the exact step of first non-foot body touchdown. |
+
+### Recording rate and intended offline use
+
+- **Full-rate recording:** At `timestep_s = 0.0005 s`, the 8.5 s run has
+  17,000 steps. Recording every step without decimation avoids missing brief
+  contact events—important because the current run recorded only 16–29 floor
+  contact steps per leg in total.
+- **Event-order analysis (no pass/fail criteria):** Once a future run emits
+  this time series, a follow-up offline pass can extract the earliest step
+  index of each milestone—(a) first target limit exceedance and non-zero
+  joint-limit force, (b) first actuator saturation by joint, (c) foot-contact
+  drop or chatter during hold and early gait, (d) departure of base tilt and
+  height from hold-phase values, and (e) first non-foot floor contact—to
+  determine which mechanism precedes the fall rather than follows it.

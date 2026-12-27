@@ -70,6 +70,8 @@ not show whether the gait would work on hardware.
 - No comparison against the real robot.
 - No servo model beyond a PD position actuator with a force limit.
 
+See [TROT_DIAGNOSIS.md](TROT_DIAGNOSIS.md) for the offline diagnosis design for why the trot falls (not implemented).
+
 ### Reproduce
 
 ```
