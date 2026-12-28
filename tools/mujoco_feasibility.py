@@ -36,16 +36,24 @@ DYNAMICS = ROOT / "simulation" / "dynamics_params.json"
 CYCLE_S = 1.6          # CYCLE_MS in software/firmware/quadruped_nano
 SETTLE_S = 0.5
 CYCLES = 5
+INITIAL_BASE_HEIGHT_M = 0.095
 HIP_ZERO, KNEE_ZERO = 90.0, 65.0   # servo degrees at joint angle 0 (make_urdf.py)
 LEGS = ["FL", "FR", "RL", "RR"]
 
 PROBE = r"""
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 #include "gait.hpp"
 int main(int argc, char** argv) {
     quadruped::GaitConfig cfg;
-    if (argc > 1) cfg.duty = std::strtod(argv[1], nullptr);
+    if (argc > 1 && std::string_view(argv[1]) == "--neutral") {
+        // Keep all foot targets at (0, hip_height) for the static geometry check.
+        cfg.stride = 0.0;
+        cfg.step_height = 0.0;
+    } else if (argc > 1) {
+        cfg.duty = std::strtod(argv[1], nullptr);
+    }
     const auto cycle = quadruped::generate_cycle(cfg);
     const auto feet = quadruped::generate_foot_positions(cfg);
     std::printf("%d %.17g %.17g %.17g %.17g\n", cfg.steps_per_cycle, cfg.hip_height,
@@ -59,7 +67,7 @@ int main(int argc, char** argv) {
 """
 
 
-def host_trajectory(duty=None):
+def host_trajectory(duty=None, *, neutral=False):
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "probe.cpp"
         exe = Path(tmp) / "probe"
@@ -68,7 +76,9 @@ def host_trajectory(duty=None):
         subprocess.run(["g++", "-std=c++17", f"-I{sw}", str(src), str(sw / "gait.cpp"),
                         str(sw / "leg_ik.cpp"), "-o", str(exe)], check=True)
         command = [str(exe)]
-        if duty is not None:
+        if neutral:
+            command.append("--neutral")
+        elif duty is not None:
             command.append(str(duty))
         lines = subprocess.run(command, check=True, capture_output=True,
                                text=True).stdout.splitlines()
@@ -144,9 +154,17 @@ def quat_tilt_deg(mujoco_mod, np_mod, quat):
     return float(math.degrees(math.acos(max(-1.0, min(1.0, body_z_axis_z)))))
 
 
+def geom_label(model, geom_id):
+    geom = model.geom(geom_id)
+    if geom.name:
+        return geom.name
+    body = model.body(int(geom.bodyid[0]))
+    return f"{body.name}/geom#{geom_id}"
+
+
 def build_timeseries_record(step, time_s, base_height_m, tilt_deg, touching,
                             actuator_saturated, foot_clearance_m, foot_contact_force_n,
-                            non_foot_floor_contact):
+                            non_foot_floor_contact_geoms):
     return {
         "step": int(step),
         "time_s": float(time_s),
@@ -156,7 +174,8 @@ def build_timeseries_record(step, time_s, base_height_m, tilt_deg, touching,
         "actuator_saturated": bool(actuator_saturated),
         "foot_clearance_m": dict(zip(LEGS, foot_clearance_m)),
         "foot_contact_force_n": dict(zip(LEGS, foot_contact_force_n)),
-        "non_foot_floor_contact": non_foot_floor_contact,
+        "non_foot_floor_contact": bool(non_foot_floor_contact_geoms),
+        "non_foot_floor_contact_geoms": non_foot_floor_contact_geoms,
     }
 
 
@@ -239,7 +258,7 @@ def main(argv=None):
 
     mujoco.mj_resetData(model, data)
     data.qpos[jadr] = targets[0]
-    data.qpos[2] = 0.095
+    data.qpos[2] = INITIAL_BASE_HEIGHT_M
     data.ctrl[:] = (
         clamp_joint_targets(np, targets[0], limits)
         if args.clamp_targets else targets[0]
@@ -271,6 +290,7 @@ def main(argv=None):
             ts_error = exc
     if ts_file is not None:
         contact_wrench = np.zeros(6)
+        geom_labels = [geom_label(model, g) for g in range(model.ngeom)]
     try:
         for s in range(steps):
             t = s * model.opt.timestep
@@ -302,6 +322,7 @@ def main(argv=None):
             step_non_foot_contacts = 0
             if ts_file is not None:
                 foot_forces = np.zeros((len(LEGS), 3))
+                step_non_foot_geom_ids = set()
             for contact_id, c in enumerate(data.contact[:data.ncon]):
                 pair = {c.geom1, c.geom2}
                 if floor in pair:
@@ -319,6 +340,8 @@ def main(argv=None):
                                 foot_forces[k] -= force
                     else:
                         step_non_foot_contacts += 1
+                        if ts_file is not None:
+                            step_non_foot_geom_ids.add(other)
             non_foot_contact_points += step_non_foot_contacts
             foot_counts.append(len(touching))
             for k in touching:
@@ -340,7 +363,9 @@ def main(argv=None):
                     actuator_saturated=saturated,
                     foot_clearance_m=[float(data.geom_xpos[g, 2] - floor_z) for g in foot_geom],
                     foot_contact_force_n=[math.hypot(*force) for force in foot_forces],
-                    non_foot_floor_contact=step_non_foot_contacts > 0,
+                    non_foot_floor_contact_geoms=sorted(
+                        geom_labels[g] for g in step_non_foot_geom_ids
+                    ),
                 )
                 try:
                     ts_file.write(json.dumps(record) + "\n")

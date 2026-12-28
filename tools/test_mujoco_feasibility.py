@@ -253,6 +253,7 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
         "RL_foot": 3,
         "RR_foot": 4,
         "chassis": 5,
+        "lower_box": 6,
     }
     joint_names = [f"{leg}_{j}" for leg in runner.LEGS for j in ("hip", "knee")]
 
@@ -260,6 +261,7 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
         def __init__(self):
             self.opt = types.SimpleNamespace(timestep=timestep_s)
             self.nbody = 10
+            self.ngeom = len(geom_ids)
             self.nu = 8
             self.body_mass = _FakeArray([0.1172] + [0.025] * 8 + [0.0])
             self.jnt_range = _FakeArray(
@@ -272,8 +274,15 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
             idx = joint_names.index(name)
             return types.SimpleNamespace(id=idx, qposadr=[7 + idx])
 
-        def geom(self, name):
-            return types.SimpleNamespace(id=geom_ids[name])
+        def geom(self, key):
+            geom_id = geom_ids[key] if isinstance(key, str) else key
+            name = list(geom_ids)[geom_id]
+            return types.SimpleNamespace(
+                id=geom_id, name="" if name == "lower_box" else name, bodyid=[1]
+            )
+
+        def body(self, body_id):
+            return types.SimpleNamespace(name="FL_lower")
 
     class FakeMjModel:
         @staticmethod
@@ -652,6 +661,7 @@ class TimeseriesOutputTest(unittest.TestCase):
                 "foot_clearance_m",
                 "foot_contact_force_n",
                 "non_foot_floor_contact",
+                "non_foot_floor_contact_geoms",
             ]
             expected_tilts = [0.0, 10.0, 45.0, 90.0, 135.0, 180.0]
             expected_heights = [0.095, 0.094, 0.088, 0.070, 0.055, 0.050]
@@ -716,7 +726,8 @@ class TimeseriesOutputTest(unittest.TestCase):
                 "contact_frames": {1: [-1, 0, 0, 0, 0, 1, 0, 1, 0]},
             },
             {
-                "contacts": [("chassis", "floor"), ("floor", "RR_foot")],
+                "contacts": [("chassis", "floor"), ("floor", "RR_foot"),
+                             ("floor", "lower_box"), ("lower_box", "floor")],
                 "contact_wrenches": {0: [100, 0, 0, 0, 0, 0], 1: [0, 3, 4, 0, 0, 0]},
             },
             {},
@@ -728,6 +739,7 @@ class TimeseriesOutputTest(unittest.TestCase):
                                    settle_s=0.0, cycle_s=0.003)
             self.assertEqual(code, 0)
             first, second, third = [json.loads(line) for line in ts_path.read_text().splitlines()]
+            result = json.loads((tmp / "result.json").read_text())
 
         self.assertEqual(first["foot_clearance_m"],
                          {"FL": 0.015625, "FR": 0.0, "RL": -0.015625, "RR": 0.03125})
@@ -739,6 +751,10 @@ class TimeseriesOutputTest(unittest.TestCase):
         self.assertEqual(third["foot_contact_force_n"], dict.fromkeys(runner.LEGS, 0.0))
         for record, expected in zip((first, second, third), (False, True, False)):
             self.assertIs(record["non_foot_floor_contact"], expected)
+        self.assertEqual(first["non_foot_floor_contact_geoms"], [])
+        self.assertEqual(second["non_foot_floor_contact_geoms"], ["FL_lower/geom#6", "chassis"])
+        self.assertEqual(third["non_foot_floor_contact_geoms"], [])
+        self.assertEqual(result["non_foot_floor_contact_points_summed_over_steps"], 3)
 
     def test_load_failure_does_not_create_timeseries_file(self):
         with tempfile.TemporaryDirectory() as tmpdir:

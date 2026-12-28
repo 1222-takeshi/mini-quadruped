@@ -362,6 +362,7 @@ completed finite simulation step (JSONL) to `PATH` while keeping stdout and
 | `foot_clearance_m` | object | per-leg foot geom centre Z minus floor plane Z, in metres. Negative values mean the centre is below the plane |
 | `foot_contact_force_n` | object | per-leg magnitude of the net linear force from foot-floor contacts, in newtons. Zero when there is no foot-floor contact or the solver applies zero net force |
 | `non_foot_floor_contact` | boolean | `true` when any non-foot geom contacts the floor on that step |
+| `non_foot_floor_contact_geoms` | array of strings | Sorted, unique labels for non-foot geoms contacting the floor on that step. Unnamed geoms use `body_name/geom#ID`, with the compiled MuJoCo geom ID. |
 
 Notes on runtime behaviour:
 
@@ -484,3 +485,45 @@ Non-foot floor contact was recorded from step 0 (`time_s = 0.0005 s`). It
 preceded the first tilt above 45° at step 2063 (`1.0320 s`) and the first tilt
 above 90° at step 2245 (`1.1230 s`). The contact flag records timing without
 establishing what caused the tilt.
+
+## 7. Non-Foot Geoms in Contact at Step 0
+
+The default rerun completed 17,000 steps in MuJoCo 4.2.0. The same four
+lower-link boxes appeared in `non_foot_floor_contact_geoms` at step 0
+(`time_s = 0.0005 s`) and on every step through step 99. No other non-foot
+geom appeared in that interval. These boxes have no geom names in the MJCF,
+so the table uses their body names and compiled geom IDs.
+
+The [static check](../tools/check_mjcf_foot_plane.py) loads the generated
+[MJCF](../simulation/mini_quadruped.xml) and uses forward kinematics without
+stepping physics. Both poses use a level base at 95 mm. In the centered neutral
+stance, the four foot sphere bottoms are at world Z = −0.336 mm. The default
+run starts from the trajectory's row-0 angles, which put the feet at two
+different heights. The horizontal foot plane for that pose is at the lowest
+sphere bottom, shared by FL and RR at world Z = −0.588 mm. The floor is at
+world Z = 0 in both checks.
+
+| Non-foot geom | Neutral bottom Z (mm) | Below neutral foot plane (mm) | Row-0 bottom Z (mm) | Below row-0 foot plane (mm) |
+|---|---:|---:|---:|---:|
+| `FL_lower/geom#4` | −3.217 | 2.881 | −4.164 | 3.575 |
+| `FR_lower/geom#7` | −3.217 | 2.881 | −1.816 | 1.228 |
+| `RL_lower/geom#10` | −3.217 | 2.881 | −1.816 | 1.228 |
+| `RR_lower/geom#13` | −3.217 | 2.881 | −4.164 | 3.575 |
+
+These are the only geoms below the foot plane in either pose, and the default
+run records all four in floor contact from step 0. At that step the foot sphere centres are
+2.412–2.897 mm above the floor. Subtracting the 3 mm radius puts their surfaces
+0.103–0.588 mm below the floor, and the solver reports 0 N for each foot.
+The positive surface clearance reported in section 6 applies later, during gait.
+
+From the repository root, with MuJoCo, NumPy, and g++ installed:
+
+```sh
+python3 tools/check_mjcf_foot_plane.py
+python3 tools/check_mjcf_foot_plane.py --pose initial-hold
+python3 tools/mujoco_feasibility.py --timeseries /tmp/nonfoot-default.jsonl
+```
+
+The static checks print the bottom height of every geom and exit with status 1
+for both poses in the current model. The simulation command also writes its
+usual summary JSON.
