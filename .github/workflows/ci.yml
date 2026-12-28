@@ -194,3 +194,6 @@ jobs:
 
       - name: Test offline trot result analyser
         run: python3 tools/test_trot_result_analyser.py
+
+      - name: Test MuJoCo feasibility runner and timeseries output
+        run: python3 tools/test_mujoco_feasibility.py

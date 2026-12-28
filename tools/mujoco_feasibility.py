@@ -4,11 +4,16 @@
 From the repository root (needs the `mujoco` and `numpy` packages and g++):
     python3 tools/make_mjcf.py
     python3 tools/mujoco_feasibility.py
+    python3 tools/mujoco_feasibility.py --timeseries PATH
 
-Writes simulation/mujoco_feasibility_result.json. It records what happened; it
-defines no pass/fail criterion and makes no claim that the gait works.
+Writes simulation/mujoco_feasibility_result.json. When --timeseries PATH is
+given, also writes one JSON object per completed finite simulation step (JSONL)
+to PATH. It records what happened; it defines no pass/fail criterion and makes
+no claim that the gait works.
 """
 
+import argparse
+import contextlib
 import json
 import math
 from pathlib import Path
@@ -62,7 +67,44 @@ def host_trajectory():
     return params, rows
 
 
-def main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description=(
+            "Run the host trot trajectories on the MJCF model in MuJoCo and "
+            "record summary numbers (and optional per-step JSONL time series)."
+        )
+    )
+    parser.add_argument(
+        "--timeseries",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Optional path to write per-step simulation records as JSONL.",
+    )
+    return parser.parse_args(argv)
+
+
+def quat_tilt_deg(mujoco_mod, np_mod, quat):
+    rot = np_mod.zeros(9)
+    mujoco_mod.mju_quat2Mat(rot, quat)
+    body_z_axis_z = float(rot.reshape(3, 3)[2, 2])
+    return float(math.degrees(math.acos(max(-1.0, min(1.0, body_z_axis_z)))))
+
+
+def build_timeseries_record(step, time_s, base_height_m, tilt_deg, touching,
+                            actuator_saturated):
+    return {
+        "step": int(step),
+        "time_s": float(time_s),
+        "base_height_m": float(base_height_m),
+        "tilt_deg": float(tilt_deg),
+        "foot_contact": {leg: (k in touching) for k, leg in enumerate(LEGS)},
+        "actuator_saturated": bool(actuator_saturated),
+    }
+
+
+def main(argv=None):
+    args = parse_args(argv)
     import numpy as np
     import mujoco
 
@@ -127,42 +169,54 @@ def main():
     nan_seen = False
     error = None
     done = 0
-    try:
-        for s in range(steps):
-            t = s * model.opt.timestep
-            data.ctrl[:] = ctrl_at(max(0.0, t - SETTLE_S)) if s >= settle_steps \
-                else targets[0]
-            mujoco.mj_step(model, data)
-            done += 1
-            if not np.isfinite(data.qpos).all():
-                nan_seen = True
-                break
-            if s == settle_steps:
-                start = data.qpos[:3].copy()
-            touching = set()
-            for c in data.contact[:data.ncon]:
-                pair = {c.geom1, c.geom2}
-                if floor in pair:
-                    other = (pair - {floor}).pop()
-                    if other in foot_geom:
-                        touching.add(foot_geom.index(other))
-                    else:
-                        non_foot_contact_points += 1
-            foot_counts.append(len(touching))
-            for k in touching:
-                per_foot_steps[k] += 1
-            max_err = max(max_err, float(np.abs(data.ctrl - data.qpos[jadr]).max()))
-            sat += int((np.abs(data.actuator_force) >= force_limit - 1e-9).any())
-    except Exception as exc:
-        error = repr(exc)
+    with contextlib.ExitStack() as stack:
+        ts_file = None
+        if args.timeseries is not None:
+            args.timeseries.parent.mkdir(parents=True, exist_ok=True)
+            ts_file = stack.enter_context(args.timeseries.open("w", encoding="utf-8"))
+        try:
+            for s in range(steps):
+                t = s * model.opt.timestep
+                data.ctrl[:] = ctrl_at(max(0.0, t - SETTLE_S)) if s >= settle_steps \
+                    else targets[0]
+                mujoco.mj_step(model, data)
+                done += 1
+                if not np.isfinite(data.qpos).all():
+                    nan_seen = True
+                    break
+                if s == settle_steps:
+                    start = data.qpos[:3].copy()
+                touching = set()
+                for c in data.contact[:data.ncon]:
+                    pair = {c.geom1, c.geom2}
+                    if floor in pair:
+                        other = (pair - {floor}).pop()
+                        if other in foot_geom:
+                            touching.add(foot_geom.index(other))
+                        else:
+                            non_foot_contact_points += 1
+                foot_counts.append(len(touching))
+                for k in touching:
+                    per_foot_steps[k] += 1
+                max_err = max(max_err, float(np.abs(data.ctrl - data.qpos[jadr]).max()))
+                saturated = bool((np.abs(data.actuator_force) >= force_limit - 1e-9).any())
+                sat += int(saturated)
+                if ts_file is not None:
+                    record = build_timeseries_record(
+                        step=s,
+                        time_s=data.time,
+                        base_height_m=data.qpos[2],
+                        tilt_deg=quat_tilt_deg(mujoco, np, data.qpos[3:7]),
+                        touching=touching,
+                        actuator_saturated=saturated,
+                    )
+                    ts_file.write(json.dumps(record) + "\n")
+        except Exception as exc:
+            error = repr(exc)
 
     res_steps = len(foot_counts)
     counts = np.array(foot_counts) if foot_counts else np.zeros(1)
     end = data.qpos[:3].copy()
-    quat = data.qpos[3:7]
-    rot = np.zeros(9)
-    mujoco.mju_quat2Mat(rot, quat)
-    body_z_axis_z = rot.reshape(3, 3)[2, 2]
     result.update(
         steps_requested=steps, steps_completed=done, step_error=error,
         nan_or_inf_state=nan_seen,
@@ -176,7 +230,7 @@ def main():
         displacement_xy_m=None if start is None else [float(end[0] - start[0]),
                                                       float(end[1] - start[1])],
         final_base_height_m=float(end[2]),
-        final_tilt_deg=float(math.degrees(math.acos(max(-1.0, min(1.0, body_z_axis_z))))),
+        final_tilt_deg=quat_tilt_deg(mujoco, np, data.qpos[3:7]),
         max_joint_tracking_error_rad=max_err,
         fraction_steps_with_saturated_actuator=sat / max(res_steps, 1),
     )

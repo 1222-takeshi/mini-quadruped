@@ -1,8 +1,10 @@
 # MuJoCo Trot Fall — Offline Diagnosis Design
 
 **Status: Section 3 offline JSON analyser implemented
-([trot_result_analyser.py](../tools/trot_result_analyser.py)); Section 4
-time-series follow-up remains design only.** This document designs an offline
+([trot_result_analyser.py](../tools/trot_result_analyser.py)) and Section 4
+opt-in per-step time-series output implemented
+([mujoco_feasibility.py](../tools/mujoco_feasibility.py) `--timeseries PATH`).**
+This document designs an offline
 diagnosis workflow for why the recorded MuJoCo trot run ends inverted, based
 solely on the recorded facts in
 [PHYSICS_SIM_FEASIBILITY.md](PHYSICS_SIM_FEASIBILITY.md) and
@@ -326,36 +328,72 @@ simulation, does not merge across runs, and emits no pass/fail verdict.
 
 ---
 
-## 4. Follow-Up: Time-Series Output for a Future Instrumented Run
+## 4. Follow-Up: Time-Series Output (Implemented)
 
-**Separate follow-up (not part of the JSON-only analyser above, and not
-implemented here).** To separate cause from after-effect in a future simulation
-run, the runner should emit one self-contained time-series artifact paired with
-the summary JSON of that same run. Each time-series file must remain bound to
-a single run (including a copy of the run configuration, `timestep_s`,
-`mujoco_version`, and assumed actuator/contact parameters) and must not be
-merged across runs.
+> **Implemented** as an opt-in `--timeseries PATH` flag in
+> [mujoco_feasibility.py](../tools/mujoco_feasibility.py) (tests in
+> [test_mujoco_feasibility.py](../tools/test_mujoco_feasibility.py)). Default
+> behaviour without the flag and the format of
+> [mujoco_feasibility_result.json](../simulation/mujoco_feasibility_result.json)
+> are unchanged. No pass/fail criteria are defined, and no new simulation run
+> is committed here.
 
-### Recommended per-step fields
+To separate cause from after-effect in an instrumented simulation run, the
+runner can now emit a per-step JSONL time-series file alongside the summary JSON
+of that same run. Each time-series file belongs to a single run and should be
+paired with that run's summary JSON rather than merged across runs.
+
+### Implemented CLI flag and JSONL record fields
+
+```sh
+python3 tools/mujoco_feasibility.py --timeseries PATH
+```
+
+When `--timeseries PATH` is provided, the runner writes one JSON object per
+completed finite simulation step (JSONL) to `PATH` while keeping stdout and
+`simulation/mujoco_feasibility_result.json` unchanged:
+
+| field | type | meaning |
+|---|---|---|
+| `step` | integer | 0-based simulation step index (`0` to `steps_requested - 1`) |
+| `time_s` | number | post-step simulation time (`data.time`) in seconds |
+| `base_height_m` | number | post-step base Z position (`data.qpos[2]`) in meters |
+| `tilt_deg` | number | post-step angle between the base +Z axis and world +Z axis in degrees (`0` upright, `180` inverted) |
+| `foot_contact` | object | per-leg floor-contact booleans (`FL`, `FR`, `RL`, `RR`), `true` when that foot geom is in contact with `floor` on that step |
+| `actuator_saturated` | boolean | `true` if any actuator satisfies `abs(actuator_force) >= force_limit - 1e-9` on that step |
+
+Notes on runtime behaviour:
+
+- **Opt-in only:** Omitting `--timeseries` produces byte-identical behaviour and
+  outputs to the runner before this change.
+- **No file on load failure / finite records only:** If model loading fails, no
+  time-series file is created. If a step produces a non-finite `qpos` state,
+  recording stops before writing that step so every emitted JSONL line contains
+  finite values matching the aggregated step counts.
+- **Full-rate recording:** Every finite simulation step is emitted without
+  decimation, matching `timestep_s = 0.0005 s` so brief foot-contact events are
+  not skipped.
+
+### Potential further per-step signals (not yet emitted)
+
+The implemented JSONL fields above capture step timing, base height, base tilt,
+per-leg floor contact, and per-step actuator saturation. If finer attribution
+is needed later, additional per-step fields from the full design table below
+could be added in a future extension:
 
 | Signal group | Per-step fields | Diagnostic separation enabled |
 |---|---|---|
-| **Step & phase** | `step`, `time_s`, `phase` (`hold` or `gait`), `cycle_index`, `cycle_phase` (0 to 1), commanded stance/swing flag per leg (`FL`, `FR`, `RL`, `RR`) | Aligns every event to the hold phase, the `t = 0.5 s` transition, and the diagonal `duty = 0.5` gait cycle. |
-| **Base state** | Base position `(x, y, z)` (m), orientation (quaternion plus roll, pitch, yaw, and tilt from vertical in deg), linear velocity `(vx, vy, vz)` (m/s), angular velocity `(wx, wy, wz)` (rad/s) | Locates the earliest step where base height or tilt diverges from its hold-phase baseline and identifies the tipping axis (roll, pitch, or diagonal). |
+| **Step & phase** | `phase` (`hold` or `gait`), `cycle_index`, `cycle_phase` (0 to 1), commanded stance/swing flag per leg (`FL`, `FR`, `RL`, `RR`) | Aligns every event to the hold phase, the `t = 0.5 s` transition, and the diagonal `duty = 0.5` gait cycle. |
+| **Base state** | Full base position `(x, y, z)` (m), orientation (quaternion plus roll, pitch, yaw), linear velocity `(vx, vy, vz)` (m/s), angular velocity `(wx, wy, wz)` (rad/s) | Identifies the tipping axis (roll, pitch, or diagonal) and translational drift alongside the implemented `base_height_m` and `tilt_deg`. |
 | **Joints & limits** (all 8 joints, named by leg and hip/knee) | Commanded angle `q_cmd` (rad), measured angle `q` (rad), joint velocity `qd` (rad/s), tracking error `q_cmd - q` (rad), signed exceedance outside `[q_min, q_max]` (rad), joint-limit constraint force | Quantifies `targets_outside_joint_range`, identifies affected joints, and separates pre-fall joint-stop impact or tracking lag from post-fall floor obstruction. |
-| **Actuators** (all 8 actuators) | Applied force/torque `actuator_force` (N m), per-actuator force-limit saturation boolean | Shows whether saturation begins before or after tilt divergence and identifies which joint(s) saturate first. |
-| **Contacts** (4 feet + non-foot bodies) | Per-leg floor-contact boolean, foot vertical height/gap relative to floor `z_foot` (m), foot ground-reaction normal force (N) and tangential force (N), `non_foot_floor_contact_count`, and identifier of non-foot body/geom contacting the floor | Separates hold-phase bouncing/chatter or micro-clearance from gait-onset slip/liftoff and identifies the exact step of first non-foot body touchdown. |
+| **Actuators** (all 8 actuators) | Applied force/torque `actuator_force` (N m), per-actuator force-limit saturation boolean | Identifies which specific joint(s) saturate first, complementing the implemented any-actuator `actuator_saturated` boolean. |
+| **Contacts** (4 feet + non-foot bodies) | Foot vertical height/gap relative to floor `z_foot` (m), foot ground-reaction normal force (N) and tangential force (N), `non_foot_floor_contact_count`, and identifier of non-foot body/geom contacting the floor | Separates hold-phase bouncing/chatter or micro-clearance from gait-onset slip/liftoff and identifies the exact step of first non-foot body touchdown alongside the implemented `foot_contact` booleans. |
 
-### Recording rate and intended offline use
+### Intended offline use (no pass/fail criteria)
 
-- **Full-rate recording:** At `timestep_s = 0.0005 s`, the 8.5 s run has
-  17,000 steps. Recording every step without decimation avoids missing brief
-  contact events—important because the current run recorded only 16–29 floor
-  contact steps per leg in total.
-- **Event-order analysis (no pass/fail criteria):** Once a future run emits
-  this time series, a follow-up offline pass can extract the earliest step
-  index of each milestone—(a) first target limit exceedance and non-zero
-  joint-limit force, (b) first actuator saturation by joint, (c) foot-contact
-  drop or chatter during hold and early gait, (d) departure of base tilt and
-  height from hold-phase values, and (e) first non-foot floor contact—to
-  determine which mechanism precedes the fall rather than follows it.
+- **Event-order analysis:** Using the emitted JSONL time series, an offline
+  pass can inspect the earliest step index of foot-contact loss, actuator
+  saturation, base height drop, and tilt divergence (and, if extended later,
+  joint-limit exceedance and non-foot floor contact) to determine which
+  mechanism precedes the fall rather than follows it. No pass/fail thresholds
+  are defined.
