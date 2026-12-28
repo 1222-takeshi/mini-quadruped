@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""Tests for tools/trot_result_analyser.py."""
+
+from __future__ import annotations
+
+import ast
+import copy
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOLS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS_DIR.parent
+RECORDED_RESULT = REPO_ROOT / "simulation" / "mujoco_feasibility_result.json"
+TOOL_PATH = TOOLS_DIR / "trot_result_analyser.py"
+
+sys.path.insert(0, str(TOOLS_DIR))
+import trot_result_analyser as analyser  # noqa: E402
+
+
+def _load_recorded_dict() -> dict:
+    return json.loads(RECORDED_RESULT.read_text(encoding="utf-8"))
+
+
+class RecordedResultTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.raw_bytes_before = RECORDED_RESULT.read_bytes()
+        cls.report = analyser.analyse_result_file(RECORDED_RESULT)
+        cls.text = analyser.format_text_report(cls.report)
+
+    def test_input_file_not_modified(self):
+        self.assertEqual(RECORDED_RESULT.read_bytes(), self.raw_bytes_before)
+
+    def test_step_accounting_and_percentages(self):
+        acc = self.report["accounting"]
+        self.assertEqual(acc["hold_steps"], 1000)
+        self.assertTrue(acc["hold_steps_exact_integer"])
+        self.assertEqual(acc["gait_steps"], 16000)
+        self.assertTrue(acc["gait_steps_exact_integer"])
+        self.assertEqual(acc["expected_steps"], 17000)
+        self.assertEqual(acc["steps_requested"], 17000)
+        self.assertEqual(acc["steps_completed"], 17000)
+        self.assertTrue(acc["expected_matches_requested"])
+        self.assertTrue(acc["expected_matches_completed"])
+        self.assertTrue(acc["completed_matches_requested"])
+        self.assertAlmostEqual(acc["hold_steps_pct_of_completed"], 1000 / 17000 * 100.0, places=12)
+        self.assertAlmostEqual(acc["gait_steps_pct_of_completed"], 16000 / 17000 * 100.0, places=12)
+        self.assertTrue(acc["loads"])
+        self.assertIsNone(acc["step_error"])
+        self.assertFalse(acc["nan_or_inf_state"])
+
+        self.assertIn("1,000 (5.88% (rounded", self.text)
+        self.assertIn("16,000 (94.12% (rounded", self.text)
+
+    def test_endpoint_geometry_consistency(self):
+        ep = self.report["endpoints"]
+        self.assertTrue(ep["displacement_xy_consistent"])
+        self.assertEqual(ep["displacement_xy_max_diff_m"], 0.0)
+        self.assertTrue(ep["final_base_height_consistent_with_end_z"])
+        self.assertEqual(ep["final_base_height_diff_from_end_z_m"], 0.0)
+        self.assertAlmostEqual(ep["start_height_offset_from_nominal_m"], 0.0017230029529566177, places=12)
+        self.assertAlmostEqual(ep["start_height_offset_from_nominal_mm"], 1.7230029529566178, places=9)
+        self.assertAlmostEqual(ep["height_change_from_gait_start_m"], -0.046649753912392365, places=12)
+        self.assertAlmostEqual(ep["final_tilt_deg"], 179.82694478279092, places=12)
+        self.assertIn("179.83 deg (rounded", self.text)
+
+    def test_recorded_anomaly_indicators_and_approximate_counts(self):
+        dc = self.report["derived_counts"]
+        anom = dc["recorded_anomaly_indicators"]
+        self.assertTrue(anom["targets_outside_joint_range"])
+        self.assertAlmostEqual(anom["max_joint_tracking_error_rad"], 0.24703269733041244, places=12)
+        self.assertAlmostEqual(anom["fraction_steps_with_saturated_actuator"], 0.9397058823529412, places=12)
+        self.assertEqual(anom["non_foot_floor_contact_points_summed_over_steps"], 23916)
+
+        fc = dc["foot_contacts"]
+        expected_legs = {"FL": 29, "FR": 17, "RL": 16, "RR": 28}
+        for leg, expected_count in expected_legs.items():
+            est = fc["per_leg_approximate_step_counts"][leg]
+            self.assertEqual(est["approximate_count"], expected_count)
+            self.assertTrue(est["is_approximation"])
+            self.assertTrue(est["within_integer_tolerance"])
+            self.assertTrue(est["below_hold_phase_share"])
+
+        self.assertEqual(fc["sum_across_legs_approximate_step_counts"]["approximate_count"], 90)
+        self.assertTrue(fc["sum_across_legs_approximate_step_counts"]["is_approximation"])
+        self.assertTrue(fc["foot_contact_count_mean_consistent"])
+        self.assertTrue(fc["all_legs_below_hold_phase_share"])
+
+        ps = fc["pair_sums_approximate_step_counts"]
+        self.assertEqual(ps["diagonal_FL_RR"]["approximate_count"], 57)
+        self.assertEqual(ps["diagonal_FR_RL"]["approximate_count"], 33)
+        self.assertEqual(ps["front_FL_FR"]["approximate_count"], 46)
+        self.assertEqual(ps["rear_RL_RR"]["approximate_count"], 44)
+        self.assertEqual(ps["left_FL_RL"]["approximate_count"], 45)
+        self.assertEqual(ps["right_FR_RR"]["approximate_count"], 45)
+        for pair_est in ps.values():
+            self.assertTrue(pair_est["is_approximation"])
+
+        nfc = dc["non_foot_contacts"]
+        self.assertEqual(nfc["total_contact_points_recorded"], 23916)
+        self.assertAlmostEqual(nfc["mean_contact_points_per_step"], 23916 / 17000, places=12)
+        self.assertIn("1.41 contact points/step (rounded", self.text)
+        self.assertIn("NOT a fraction of steps", self.text)
+
+        sat = dc["actuator_saturation"]
+        self.assertEqual(sat["saturated_steps_approximate"]["approximate_count"], 15975)
+        self.assertTrue(sat["saturated_steps_approximate"]["is_approximation"])
+        self.assertEqual(sat["unsaturated_steps_approximate"]["approximate_count"], 1025)
+        self.assertTrue(sat["unsaturated_steps_approximate"]["is_approximation"])
+
+    def test_every_derived_count_labelled_approximation_and_rounded_labelled(self):
+        # Every line reporting an approximate count (~N) must explicitly say "approximation".
+        approx_lines = [line for line in self.text.splitlines() if "~" in line]
+        self.assertGreaterEqual(len(approx_lines), 10)
+        for line in approx_lines:
+            self.assertIn("approximation", line.lower(), f"Missing approximation label: {line}")
+
+        # Verify key rounded display values explicitly include the word "rounded".
+        for snippet in (
+            "5.88% (rounded",
+            "94.12% (rounded",
+            "179.83 deg (rounded",
+            "0.247 rad (rounded",
+            "93.97% (rounded",
+            "1.41 contact points/step (rounded",
+            "+1.72 mm (rounded",
+            "-0.046650 m (rounded",
+        ):
+            self.assertIn(snippet, self.text)
+
+    def test_no_pass_fail_verdict_emitted(self):
+        hyp = self.report["hypothesis_status_and_limitations"]
+        self.assertIsNone(hyp["verdict"])
+        self.assertEqual(len(hyp["hypotheses"]), 4)
+        for item in hyp["hypotheses"]:
+            self.assertEqual(item["causal_attribution"], "indeterminate_from_aggregate")
+        self.assertIn("no pass/fail verdict", self.text.lower())
+        # Ensure no verdict labels such as PASS / FAIL appear in the report text.
+        self.assertIsNone(re.search(r"\b(?:PASS|PASSED|FAIL|FAILED)\b", self.text))
+
+    def test_cli_text_and_json_deterministic(self):
+        run1 = subprocess.run(
+            [sys.executable, str(TOOL_PATH), str(RECORDED_RESULT)],
+            capture_output=True,
+            text=True,
+        )
+        run2 = subprocess.run(
+            [sys.executable, str(TOOL_PATH), str(RECORDED_RESULT)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(run1.returncode, 0, run1.stderr)
+        self.assertEqual(run1.stdout, run2.stdout)
+        self.assertEqual(run1.stdout, self.text)
+
+        run_json = subprocess.run(
+            [sys.executable, str(TOOL_PATH), "--format", "json", str(RECORDED_RESULT)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(run_json.returncode, 0, run_json.stderr)
+        parsed = json.loads(run_json.stdout)
+        self.assertEqual(parsed, self.report)
+
+
+class SyntheticVariantsTest(unittest.TestCase):
+    def _write_temp_json(self, tmpdir: str, name: str, payload: dict) -> Path:
+        path = Path(tmpdir) / name
+        path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        return path
+
+    def test_synthetic_no_saturation_high_contact(self):
+        data = _load_recorded_dict()
+        data.update(
+            {
+                "targets_outside_joint_range": False,
+                "fraction_steps_with_saturated_actuator": 0.0,
+                "max_joint_tracking_error_rad": 0.0123456,
+                "foot_contact_fraction_per_leg": {
+                    "FL": 0.5,
+                    "FR": 0.5,
+                    "RL": 0.5,
+                    "RR": 0.5,
+                },
+                "foot_contact_count_mean": 2.0,
+                "foot_contact_count_min": 2,
+                "foot_contact_count_max": 4,
+                "non_foot_floor_contact_points_summed_over_steps": 0,
+                "position_at_gait_start_m": [0.0, 0.0, 0.095],
+                "position_at_end_m": [0.25, 0.0, 0.094],
+                "displacement_xy_m": [0.25, 0.0],
+                "final_base_height_m": 0.094,
+                "final_tilt_deg": 0.75,
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = self._write_temp_json(tmpdir, "no_saturation.json", data)
+            proc = subprocess.run(
+                [sys.executable, str(TOOL_PATH), str(path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            report = analyser.analyse_result_file(path)
+
+        dc = report["derived_counts"]
+        self.assertFalse(dc["recorded_anomaly_indicators"]["targets_outside_joint_range"])
+        self.assertEqual(dc["actuator_saturation"]["saturated_steps_approximate"]["approximate_count"], 0)
+        self.assertEqual(dc["actuator_saturation"]["unsaturated_steps_approximate"]["approximate_count"], 17000)
+        self.assertEqual(dc["non_foot_contacts"]["total_contact_points_recorded"], 0)
+        self.assertEqual(dc["non_foot_contacts"]["mean_contact_points_per_step"], 0.0)
+        fc = dc["foot_contacts"]
+        for leg in analyser.LEGS:
+            est = fc["per_leg_approximate_step_counts"][leg]
+            self.assertEqual(est["approximate_count"], 8500)
+            self.assertTrue(est["is_approximation"])
+            self.assertFalse(est["below_hold_phase_share"])
+        self.assertEqual(fc["sum_across_legs_approximate_step_counts"]["approximate_count"], 34000)
+        self.assertFalse(fc["all_legs_below_hold_phase_share"])
+        self.assertEqual(fc["legs_below_hold_phase_share"], [])
+        self.assertTrue(fc["foot_contact_count_mean_consistent"])
+
+        # Even on a clean synthetic run, no pass/fail verdict is emitted.
+        self.assertIsNone(report["hypothesis_status_and_limitations"]["verdict"])
+        self.assertIsNone(re.search(r"\b(?:PASS|PASSED|FAIL|FAILED)\b", proc.stdout))
+        self.assertIn("~0 steps (approximation", proc.stdout)
+        self.assertIn("~17,000 steps (approximation", proc.stdout)
+        self.assertIn("~8,500 steps (approximation", proc.stdout)
+
+    def test_synthetic_zero_contact(self):
+        data = _load_recorded_dict()
+        data.update(
+            {
+                "foot_contact_fraction_per_leg": {
+                    "FL": 0.0,
+                    "FR": 0.0,
+                    "RL": 0.0,
+                    "RR": 0.0,
+                },
+                "foot_contact_count_mean": 0.0,
+                "foot_contact_count_min": 0,
+                "foot_contact_count_max": 0,
+                "non_foot_floor_contact_points_summed_over_steps": 0,
+                "fraction_steps_with_saturated_actuator": 0.25,
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = self._write_temp_json(tmpdir, "zero_contact.json", data)
+            proc = subprocess.run(
+                [sys.executable, str(TOOL_PATH), str(path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            report = analyser.analyse_result_file(path)
+
+        fc = report["derived_counts"]["foot_contacts"]
+        for leg in analyser.LEGS:
+            est = fc["per_leg_approximate_step_counts"][leg]
+            self.assertEqual(est["approximate_count"], 0)
+            self.assertTrue(est["is_approximation"])
+            self.assertTrue(est["below_hold_phase_share"])
+        self.assertEqual(fc["sum_across_legs_approximate_step_counts"]["approximate_count"], 0)
+        for pair_est in fc["pair_sums_approximate_step_counts"].values():
+            self.assertEqual(pair_est["approximate_count"], 0)
+        self.assertTrue(fc["all_legs_below_hold_phase_share"])
+        self.assertTrue(fc["foot_contact_count_mean_consistent"])
+        self.assertEqual(report["derived_counts"]["actuator_saturation"]["saturated_steps_approximate"]["approximate_count"], 4250)
+        self.assertEqual(report["derived_counts"]["actuator_saturation"]["unsaturated_steps_approximate"]["approximate_count"], 12750)
+        self.assertIn("~0 foot-contact-steps (approximation", proc.stdout)
+
+    def test_synthetic_aborted_nan_omits_integer_approximations(self):
+        data = _load_recorded_dict()
+        data.update(
+            {
+                "steps_completed": 500,
+                "nan_or_inf_state": True,
+                "position_at_gait_start_m": None,
+                "displacement_xy_m": None,
+            }
+        )
+        report = analyser.analyse_result(data, input_file="aborted.json")
+        text = analyser.format_text_report(report)
+
+        fc = report["derived_counts"]["foot_contacts"]
+        for leg in analyser.LEGS:
+            est = fc["per_leg_approximate_step_counts"][leg]
+            self.assertIsNone(est["approximate_count"])
+            self.assertIn("nan_or_inf_state is true", est["integer_approximation_unavailable_reason"])
+        self.assertIsNone(fc["sum_across_legs_approximate_step_counts"]["approximate_count"])
+        self.assertIsNone(report["derived_counts"]["actuator_saturation"]["saturated_steps_approximate"]["approximate_count"])
+        self.assertIsNone(report["endpoints"]["height_change_from_gait_start_m"])
+        self.assertTrue(report["endpoints"]["displacement_xy_consistent"])
+        self.assertIn("integer approximation omitted", text)
+
+    def test_synthetic_non_integer_fraction_reports_unrounded_float_only(self):
+        data = _load_recorded_dict()
+        data.update(
+            {
+                "steps_completed": 1000,
+                "steps_requested": 1000,
+                "cycles": 0,
+                "foot_contact_fraction_per_leg": {
+                    "FL": 0.123456,
+                    "FR": 0.0,
+                    "RL": 0.0,
+                    "RR": 0.0,
+                },
+                "foot_contact_count_mean": 0.123456,
+                "fraction_steps_with_saturated_actuator": 0.333333,
+            }
+        )
+        report = analyser.analyse_result(data, input_file="non_int_fraction.json")
+        text = analyser.format_text_report(report)
+
+        fl_est = report["derived_counts"]["foot_contacts"]["per_leg_approximate_step_counts"]["FL"]
+        self.assertIsNone(fl_est["approximate_count"])
+        self.assertAlmostEqual(fl_est["raw_product"], 123.456, places=9)
+        self.assertIn("outside integer tolerance", fl_est["integer_approximation_unavailable_reason"])
+
+        sat_est = report["derived_counts"]["actuator_saturation"]["saturated_steps_approximate"]
+        self.assertIsNone(sat_est["approximate_count"])
+        self.assertAlmostEqual(sat_est["raw_product"], 333.333, places=9)
+        self.assertIn("unrounded float approximation", text)
+
+
+class ValidationAndBoundariesTest(unittest.TestCase):
+    def test_missing_required_field_fails_explicitly(self):
+        data = _load_recorded_dict()
+        del data["final_tilt_deg"]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "missing.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(TOOL_PATH), str(path)],
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("final_tilt_deg", proc.stderr)
+
+    def test_wrong_field_type_fails_explicitly(self):
+        data = _load_recorded_dict()
+        data["steps_completed"] = True  # bool must not be accepted as int
+        with self.assertRaisesRegex(ValueError, "steps_completed"):
+            analyser.validate_result_schema(data)
+
+    def test_nonexistent_file_exits_nonzero(self):
+        proc = subprocess.run(
+            [sys.executable, str(TOOL_PATH), "/nonexistent/path/result.json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("ERROR:", proc.stderr)
+
+    def test_rejects_multiple_input_files(self):
+        proc = subprocess.run(
+            [sys.executable, str(TOOL_PATH), str(RECORDED_RESULT), str(RECORDED_RESULT)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+
+    def test_analyser_imports_no_simulation_or_subprocess_modules(self):
+        tree = ast.parse(TOOL_PATH.read_text(encoding="utf-8"))
+        imported: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".")[0])
+        for forbidden in ("mujoco", "subprocess", "ctypes"):
+            self.assertNotIn(forbidden, imported)
+
+
+if __name__ == "__main__":
+    unittest.main()

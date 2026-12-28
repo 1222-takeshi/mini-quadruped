@@ -1,6 +1,8 @@
 # MuJoCo Trot Fall — Offline Diagnosis Design
 
-**Status: Design only — not implemented.** This document designs an offline
+**Status: Section 3 offline JSON analyser implemented
+([trot_result_analyser.py](../tools/trot_result_analyser.py)); Section 4
+time-series follow-up remains design only.** This document designs an offline
 diagnosis workflow for why the recorded MuJoCo trot run ends inverted, based
 solely on the recorded facts in
 [PHYSICS_SIM_FEASIBILITY.md](PHYSICS_SIM_FEASIBILITY.md) and
@@ -162,12 +164,13 @@ servo force/velocity limits, lag, contact properties, or inertias.
 
 ---
 
-## 3. Design: Offline Analyser for the Existing Result JSON (Not Implemented)
+## 3. Offline Analyser for the Existing Result JSON (Implemented)
 
-> **Not implemented.** This section specifies a standalone, read-only offline
-> analyser that consumes only an existing result JSON file. No script is added
-> in this change, and the analyser never invokes MuJoCo, never compiles or runs
-> `software/gait.cpp`, and never runs new simulations.
+> **Implemented** in [trot_result_analyser.py](../tools/trot_result_analyser.py)
+> (tests in [test_trot_result_analyser.py](../tools/test_trot_result_analyser.py)).
+> This section specifies a standalone, read-only offline analyser that consumes
+> only an existing result JSON file. It never invokes MuJoCo, never compiles or
+> runs `software/gait.cpp`, and never runs new simulations.
 
 ### Scope and constraints
 
@@ -304,6 +307,20 @@ float if outside tolerance):
   unsaturated steps (step indices and joint identities unknown).
 - **Causal attribution:** All four hypotheses remain
   `indeterminate_from_aggregate` because no per-step time ordering is recorded.
+
+### Implementation and Usage
+
+The offline analyser designed in this section is implemented in
+[trot_result_analyser.py](../tools/trot_result_analyser.py) with tests in
+[test_trot_result_analyser.py](../tools/test_trot_result_analyser.py):
+
+```sh
+python3 tools/trot_result_analyser.py simulation/mujoco_feasibility_result.json
+```
+
+Pass `--format json` to print the structured JSON report to stdout instead of
+plain text. The tool reads one result file without modifying it, runs no
+simulation, does not merge across runs, and emits no pass/fail verdict.
 
 ---
 
