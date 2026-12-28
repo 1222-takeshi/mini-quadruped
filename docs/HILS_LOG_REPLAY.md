@@ -80,6 +80,31 @@ The Python API in `tools/hils_log.py` exposes `load_log`, `parse_jsonl`,
 `HilsLogWriter`. `HilsLogWriter` assigns `seq`, validates each record, and
 writes compact canonical JSONL.
 
+### MuJoCo time-series replay
+
+`tools/timeseries_to_hils.py` converts each row from
+`tools/mujoco_feasibility.py --timeseries` to one HILS v1 record in input order.
+The writer assigns contiguous `seq` values, sets `timestamp_ms` to `time_s`
+multiplied by 1,000, and uses `mujoco_feasibility` as the source.
+
+HILS v1 omits dedicated fields for `step`, `time_s`, `tilt_deg`,
+`base_height_m`, `foot_contact`, and `actuator_saturated`. All six are preserved
+in `command` as an offline event string in the form `observe <JSON object>`.
+These events are for offline replay only. The converter omits `reply`,
+`servo_cmd`, `pca9685`, and `faults` because the input has no corresponding
+observations.
+
+```sh
+python3 tools/timeseries_to_hils.py simulation/clamp_study/default.jsonl -o /tmp/mujoco-hils.jsonl
+python3 tools/hils_log_replay.py /tmp/mujoco-hils.jsonl --check
+python3 tools/hils_log_replay.py /tmp/mujoco-hils.jsonl -o /tmp/mujoco-events.txt
+```
+
+The reference input produced **17,000 HILS records from 17,000 input rows**.
+Replay accepted the log and emitted **17,000 events** in the original step
+order (0 through 16,999). Decoding each event reproduced the corresponding
+input row, and two replay runs produced identical bytes.
+
 ## Nano serial mock integration
 
 Pass a text stream (or an existing `HilsLogWriter`) as `hils_log` to
