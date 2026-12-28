@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for tools/mujoco_feasibility.py and its opt-in --timeseries output."""
+"""Tests for tools/mujoco_feasibility.py, --timeseries, and --clamp-targets."""
 
 import contextlib
 import copy
@@ -195,6 +195,14 @@ class _FakeArray:
         return self._binop(other, lambda a, b: bool(a) or bool(b))
 
 
+def _clip_values(val, lo, hi):
+    if isinstance(val, list):
+        lo_seq = lo if isinstance(lo, list) else [lo] * len(val)
+        hi_seq = hi if isinstance(hi, list) else [hi] * len(val)
+        return [_clip_values(v, l, h) for v, l, h in zip(val, lo_seq, hi_seq)]
+    return min(max(val, lo), hi)
+
+
 def _make_fake_numpy():
     mod = types.ModuleType("numpy")
     mod.array = lambda obj: _FakeArray(obj)
@@ -205,6 +213,9 @@ def _make_fake_numpy():
     mod.radians = lambda arr: _FakeArray(_apply_unary(_to_nested_list(arr), math.radians))
     mod.isfinite = lambda arr: _FakeArray(_apply_unary(_to_nested_list(arr), math.isfinite))
     mod.abs = lambda arr: _FakeArray(_apply_unary(_to_nested_list(arr), abs))
+    mod.clip = lambda arr, a_min, a_max: _FakeArray(
+        _clip_values(_to_nested_list(arr), _to_nested_list(a_min), _to_nested_list(a_max))
+    )
     return mod
 
 
@@ -213,7 +224,8 @@ def _quat_about_x(angle_deg):
     return [math.cos(half), math.sin(half), 0.0, 0.0]
 
 
-def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None):
+def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
+                      jnt_range=None, recorded_ctrls=None, init_ctrls=None):
     """Build a synthetic MuJoCo module driven by a list of per-step dicts.
 
     Each entry in `step_script` may set:
@@ -243,7 +255,10 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None):
             self.nbody = 10
             self.nu = 8
             self.body_mass = _FakeArray([0.1172] + [0.025] * 8 + [0.0])
-            self.jnt_range = _FakeArray([[-1.5, 1.5] for _ in range(8)])
+            self.jnt_range = _FakeArray(
+                copy.deepcopy(jnt_range) if jnt_range is not None
+                else [[-1.5, 1.5] for _ in range(8)]
+            )
             self.actuator_forcerange = _FakeArray([[-0.177, 0.177] for _ in range(8)])
 
         def joint(self, name):
@@ -285,7 +300,9 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None):
         def site(self, name):
             return self._sites[name]
 
-    def mj_forward(_model, _data):
+    def mj_forward(_model, data):
+        if init_ctrls is not None:
+            init_ctrls.append(list(data.ctrl))
         return None
 
     def mj_resetData(_model, data):
@@ -298,6 +315,8 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None):
         data.ncon = 0
 
     def mj_step(model, data):
+        if recorded_ctrls is not None:
+            recorded_ctrls.append(list(data.ctrl))
         idx = data._step_idx
         data._step_idx += 1
         data.time = round(data.time + model.opt.timestep, 12)
@@ -355,16 +374,25 @@ def _synthetic_trajectory():
 
 
 def _run_stubbed(argv, step_script, result_path, *, settle_s=0.002, cycle_s=0.004,
-                 cycles=1, timestep_s=0.001, load_error=None):
+                 cycles=1, timestep_s=0.001, load_error=None,
+                 trajectory_fn=_synthetic_trajectory, jnt_range=None,
+                 recorded_ctrls=None, init_ctrls=None):
     fake_np = _make_fake_numpy()
-    fake_mj = _make_fake_mujoco(step_script, timestep_s=timestep_s, load_error=load_error)
+    fake_mj = _make_fake_mujoco(
+        step_script,
+        timestep_s=timestep_s,
+        load_error=load_error,
+        jnt_range=jnt_range,
+        recorded_ctrls=recorded_ctrls,
+        init_ctrls=init_ctrls,
+    )
     buf = io.StringIO()
     with mock.patch.dict(sys.modules, {"numpy": fake_np, "mujoco": fake_mj}), \
             mock.patch.object(runner, "RESULT", result_path), \
             mock.patch.object(runner, "SETTLE_S", settle_s), \
             mock.patch.object(runner, "CYCLE_S", cycle_s), \
             mock.patch.object(runner, "CYCLES", cycles), \
-            mock.patch.object(runner, "host_trajectory", _synthetic_trajectory), \
+            mock.patch.object(runner, "host_trajectory", trajectory_fn), \
             contextlib.redirect_stdout(buf):
         code = runner.main(argv)
     return code, buf.getvalue()
@@ -421,10 +449,21 @@ class CliParsingTest(unittest.TestCase):
     def test_default_args_disable_timeseries(self):
         args = runner.parse_args([])
         self.assertIsNone(args.timeseries)
+        self.assertFalse(args.clamp_targets)
 
     def test_timeseries_flag_parses_path(self):
         args = runner.parse_args(["--timeseries", "out/ts.jsonl"])
         self.assertEqual(args.timeseries, Path("out/ts.jsonl"))
+
+    def test_clamp_targets_flag_enables_clamping(self):
+        args = runner.parse_args(["--clamp-targets"])
+        self.assertTrue(args.clamp_targets)
+        self.assertIsNone(args.timeseries)
+
+    def test_clamp_targets_and_timeseries_flags_together(self):
+        args = runner.parse_args(["--clamp-targets", "--timeseries", "out/clamped.jsonl"])
+        self.assertTrue(args.clamp_targets)
+        self.assertEqual(args.timeseries, Path("out/clamped.jsonl"))
 
     def test_help_flag_runs_without_mujoco_or_numpy(self):
         proc = subprocess.run(
@@ -435,6 +474,7 @@ class CliParsingTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("--timeseries", proc.stdout)
+        self.assertIn("--clamp-targets", proc.stdout)
 
     def test_unknown_flag_exits_with_code_2(self):
         proc = subprocess.run(
@@ -840,6 +880,217 @@ class TimeseriesOutputTest(unittest.TestCase):
             )
             self.assertAlmostEqual(
                 records[-1]["tilt_deg"], result["final_tilt_deg"], places=12
+            )
+
+
+def _out_of_range_trajectory():
+    params = {
+        "steps_per_cycle": 4,
+        "hip_height_mm": 95.0,
+        "stride_mm": 36.0,
+        "duty": 0.5,
+        "knee_offset_deg": -25.0,
+    }
+    # Joint angle = radians(servo - [90, 65]*4).
+    # With limits [-0.2, 0.2] on hips and [-0.15, 0.25] on knees:
+    # row 0: hip -0.3 rad (below lo -0.2), knee 0.0 rad (in range)
+    # row 1: hip +0.3 rad (above hi +0.2), knee +0.4 rad (above hi +0.25)
+    # row 2: hip  0.0 rad (in range),      knee  0.1 rad (in range)
+    # row 3: hip -0.1 rad (in range),      knee -0.3 rad (below lo -0.15)
+    deg = math.degrees
+    rows = [
+        [90.0 + deg(-0.3), 65.0 + deg(0.0)] * 4 + [0.0, 95.0] * 4,
+        [90.0 + deg(0.3), 65.0 + deg(0.4)] * 4 + [2.0, 95.0] * 4,
+        [90.0 + deg(0.0), 65.0 + deg(0.1)] * 4 + [0.0, 95.0] * 4,
+        [90.0 + deg(-0.1), 65.0 + deg(-0.3)] * 4 + [-2.0, 95.0] * 4,
+    ]
+    return params, rows
+
+
+class ClampTargetsTest(unittest.TestCase):
+    def test_clamp_joint_targets_helper_bounds(self):
+        fake_np = _make_fake_numpy()
+        limits = fake_np.array([[-0.5, 0.2], [0.1, 1.0], [-1.0, -0.2], [0.0, 0.0]])
+        raw = fake_np.array([-0.8, 1.5, -0.5, 0.0])
+        clamped = list(runner.clamp_joint_targets(fake_np, raw, limits))
+        self.assertEqual(clamped, [-0.5, 1.0, -0.5, 0.0])
+
+    def test_clamping_limits_every_commanded_target_and_preserves_schema(self):
+        jnt_range = [[-0.2, 0.2], [-0.15, 0.25]] * 4
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_default = tmp / "default.json"
+            res_clamped = tmp / "clamped.json"
+            ts_clamped = tmp / "clamped.jsonl"
+
+            default_ctrls = []
+            default_init = []
+            code_def, out_def = _run_stubbed(
+                [],
+                SAMPLE_SCRIPT,
+                res_default,
+                trajectory_fn=_out_of_range_trajectory,
+                jnt_range=jnt_range,
+                recorded_ctrls=default_ctrls,
+                init_ctrls=default_init,
+            )
+
+            clamped_ctrls = []
+            clamped_init = []
+            code_clp, out_clp = _run_stubbed(
+                ["--clamp-targets", "--timeseries", str(ts_clamped)],
+                SAMPLE_SCRIPT,
+                res_clamped,
+                trajectory_fn=_out_of_range_trajectory,
+                jnt_range=jnt_range,
+                recorded_ctrls=clamped_ctrls,
+                init_ctrls=clamped_init,
+            )
+
+            self.assertEqual(code_def, 0)
+            self.assertEqual(code_clp, 0)
+
+            # Default run must send unclamped out-of-range targets and print no clamp note.
+            self.assertNotIn("clamp_targets:", out_def)
+            self.assertAlmostEqual(default_ctrls[0][0], -0.3, places=12)
+            self.assertAlmostEqual(default_ctrls[3][0], 0.3, places=12)
+            self.assertAlmostEqual(default_ctrls[3][1], 0.4, places=12)
+            self.assertAlmostEqual(default_ctrls[5][1], -0.3, places=12)
+            # Second mj_forward call is after mj_resetData (the initial actuator ctrl).
+            self.assertAlmostEqual(default_init[1][0], -0.3, places=12)
+
+            # Clamped run must clamp initial ctrl and every stepped ctrl to [lo, hi].
+            self.assertAlmostEqual(clamped_init[1][0], -0.2, places=12)
+            self.assertEqual(len(clamped_ctrls), len(SAMPLE_SCRIPT))
+            for step_ctrl in clamped_ctrls:
+                for val, (lo, hi) in zip(step_ctrl, jnt_range):
+                    self.assertGreaterEqual(val, lo - 1e-12)
+                    self.assertLessEqual(val, hi + 1e-12)
+
+            # Check exact expected clamped and unchanged values across steps.
+            # Steps 0, 1 (hold) and step 2 (gait t=0): row 0 -> hip -0.3 -> -0.2, knee 0.0 unchanged.
+            for s in (0, 1, 2):
+                self.assertAlmostEqual(clamped_ctrls[s][0], -0.2, places=12)
+                self.assertAlmostEqual(clamped_ctrls[s][1], 0.0, places=12)
+            # Step 3 (row 1): hip +0.3 -> +0.2, knee +0.4 -> +0.25.
+            self.assertAlmostEqual(clamped_ctrls[3][0], 0.2, places=12)
+            self.assertAlmostEqual(clamped_ctrls[3][1], 0.25, places=12)
+            # Step 4 (row 2): hip 0.0, knee 0.1 -> both in-range, untouched.
+            self.assertAlmostEqual(clamped_ctrls[4][0], 0.0, places=12)
+            self.assertAlmostEqual(clamped_ctrls[4][1], 0.1, places=12)
+            # Step 5 (row 3): hip -0.1 unchanged, knee -0.3 -> -0.15.
+            self.assertAlmostEqual(clamped_ctrls[5][0], -0.1, places=12)
+            self.assertAlmostEqual(clamped_ctrls[5][1], -0.15, places=12)
+
+            # Result JSON schema gains no new fields in either variant.
+            committed_keys = list(json.loads(RECORDED_RESULT.read_text(encoding="utf-8")).keys())
+            res_def_data = json.loads(res_default.read_text(encoding="utf-8"))
+            res_clp_data = json.loads(res_clamped.read_text(encoding="utf-8"))
+            self.assertEqual(list(res_def_data.keys()), committed_keys)
+            self.assertEqual(list(res_clp_data.keys()), committed_keys)
+            self.assertTrue(res_def_data["targets_outside_joint_range"])
+            self.assertTrue(res_clp_data["targets_outside_joint_range"])
+
+            # Clamp-specific reporting goes to stdout (not result JSON).
+            self.assertIn("clamp_targets: enabled", out_clp)
+            # 5 of 6 steps had out-of-range targets (steps 0, 1, 2, 3, 5; step 4 was in-range).
+            self.assertIn("clamped_steps=5/6", out_clp)
+            # Clamped joint commands: 4 (s0) + 4 (s1) + 4 (s2) + 8 (s3) + 0 (s4) + 4 (s5) = 24.
+            self.assertIn("clamped_joint_commands=24", out_clp)
+            # Max delta is 0.4 - 0.25 = 0.15 rad on knees at step 3.
+            self.assertIn("max_clamp_delta_rad=0.15", out_clp)
+            self.assertEqual(len(ts_clamped.read_text(encoding="utf-8").splitlines()), 6)
+
+    def test_clamping_is_noop_for_in_range_targets(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_default = tmp / "default.json"
+            res_clamped = tmp / "clamped.json"
+
+            default_ctrls = []
+            clamped_ctrls = []
+            code_def, _ = _run_stubbed(
+                [], SAMPLE_SCRIPT, res_default, recorded_ctrls=default_ctrls
+            )
+            code_clp, out_clp = _run_stubbed(
+                ["--clamp-targets"], SAMPLE_SCRIPT, res_clamped, recorded_ctrls=clamped_ctrls
+            )
+
+            self.assertEqual(code_def, 0)
+            self.assertEqual(code_clp, 0)
+            self.assertEqual(default_ctrls, clamped_ctrls)
+            self.assertEqual(res_default.read_bytes(), res_clamped.read_bytes())
+            self.assertIn("clamp_targets: enabled, clamped_steps=0/6", out_clp)
+            self.assertIn("clamped_joint_commands=0", out_clp)
+            self.assertIn("max_clamp_delta_rad=0", out_clp)
+
+    def test_clamping_interpolated_steps_and_nan_exclusion(self):
+        jnt_range = [[-0.2, 0.2], [-0.15, 0.25]] * 4
+        # cycle_s=0.008 with 4 samples at timestep=0.001 yields half-step
+        # interpolation (f=0.5) on odd gait steps.
+        # Row 0 hip=-0.3 (below -0.2), Row 1 hip=+0.3 (above +0.2):
+        # midpoint at f=0.5 has hip=0.0 (in-range, must not be distorted) and
+        # knee=0.2 (in-range).
+        # Step 4 (gait step 3 -> row 1.5, f=0.5 between row 1 and row 2):
+        # hip=+0.15 (in-range), knee=+0.25 (on boundary).
+        # Step 5 has nan_qpos=True and must not increment clamped_steps.
+        script = [
+            SAMPLE_SCRIPT[0],  # s=0 (hold, row 0: hip -0.3 -> clamped)
+            SAMPLE_SCRIPT[1],  # s=1 (gait t=0.000, row 0: hip -0.3 -> clamped)
+            SAMPLE_SCRIPT[2],  # s=2 (gait t=0.001, row 0.5: hip 0.0, knee 0.2 -> in-range!)
+            SAMPLE_SCRIPT[3],  # s=3 (gait t=0.002, row 1: hip +0.3, knee +0.4 -> clamped)
+            SAMPLE_SCRIPT[4],  # s=4 (gait t=0.003, row 1.5: hip +0.15, knee +0.25 -> in-range)
+            {**SAMPLE_SCRIPT[5], "nan_qpos": True},  # s=5 (gait t=0.004, row 2 -> NaN)
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            res_path = Path(tmpdir) / "interp_clamped.json"
+            recorded = []
+            code, out = _run_stubbed(
+                ["--clamp-targets"],
+                script,
+                res_path,
+                settle_s=0.001,
+                cycle_s=0.008,
+                cycles=1,
+                timestep_s=0.001,
+                trajectory_fn=_out_of_range_trajectory,
+                jnt_range=jnt_range,
+                recorded_ctrls=recorded,
+            )
+            self.assertEqual(code, 0)
+            result = json.loads(res_path.read_text(encoding="utf-8"))
+            self.assertTrue(result["nan_or_inf_state"])
+            self.assertEqual(result["steps_completed"], 6)
+            # Midpoint s=2 between out-of-range row 0 and row 1 is in-range (0.0, 0.2).
+            self.assertAlmostEqual(recorded[2][0], 0.0, places=12)
+            self.assertAlmostEqual(recorded[2][1], 0.2, places=12)
+            # Finite steps are s=0..4 (5 steps); clamped steps are s=0, s=1, s=3 (3 steps).
+            self.assertIn("clamp_targets: enabled, clamped_steps=3/5", out)
+            self.assertIn("clamped_joint_commands=16", out)
+
+    @unittest.skipIf(_real_mujoco is None or _real_numpy is None,
+                     "mujoco and numpy packages not installed")
+    def test_short_real_mujoco_run_with_clamp_targets(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_path = tmp / "result.json"
+            ts_path = tmp / "clamped_real.jsonl"
+            buf = io.StringIO()
+            with mock.patch.object(runner, "RESULT", res_path), \
+                    mock.patch.object(runner, "SETTLE_S", 0.001), \
+                    mock.patch.object(runner, "CYCLE_S", 0.001), \
+                    mock.patch.object(runner, "CYCLES", 1), \
+                    mock.patch.object(runner, "host_trajectory", _out_of_range_trajectory), \
+                    contextlib.redirect_stdout(buf):
+                code = runner.main(["--clamp-targets", "--timeseries", str(ts_path)])
+            self.assertEqual(code, 0)
+            committed_keys = list(json.loads(RECORDED_RESULT.read_text(encoding="utf-8")).keys())
+            result = json.loads(res_path.read_text(encoding="utf-8"))
+            self.assertEqual(list(result.keys()), committed_keys)
+            self.assertIn("clamp_targets: enabled", buf.getvalue())
+            self.assertEqual(
+                len(ts_path.read_text(encoding="utf-8").splitlines()),
+                result["steps_completed"],
             )
 
 

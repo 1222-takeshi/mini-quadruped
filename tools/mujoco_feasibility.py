@@ -5,11 +5,15 @@ From the repository root (needs the `mujoco` and `numpy` packages and g++):
     python3 tools/make_mjcf.py
     python3 tools/mujoco_feasibility.py
     python3 tools/mujoco_feasibility.py --timeseries PATH
+    python3 tools/mujoco_feasibility.py --clamp-targets --timeseries PATH
 
 Writes simulation/mujoco_feasibility_result.json. When --timeseries PATH is
 given, also writes one JSON object per completed finite simulation step (JSONL)
-to PATH. It records what happened; it defines no pass/fail criterion and makes
-no claim that the gait works.
+to PATH. When --clamp-targets is given, clamps each commanded joint target to
+the model's joint range before sending it to the actuators and prints a clamp
+summary line to stdout (without adding fields to the result JSON). It records
+what happened; it defines no pass/fail criterion and makes no claim that the
+gait works.
 """
 
 import argparse
@@ -80,7 +84,20 @@ def parse_args(argv=None):
         metavar="PATH",
         help="Optional path to write per-step simulation records as JSONL.",
     )
+    parser.add_argument(
+        "--clamp-targets",
+        action="store_true",
+        default=False,
+        help=(
+            "Clamp each commanded joint target to the model's joint range "
+            "before sending it to the actuators."
+        ),
+    )
     return parser.parse_args(argv)
+
+
+def clamp_joint_targets(np_mod, target, limits):
+    return np_mod.clip(target, limits[:, 0], limits[:, 1])
 
 
 def quat_tilt_deg(mujoco_mod, np_mod, quat):
@@ -174,7 +191,10 @@ def main(argv=None):
     mujoco.mj_resetData(model, data)
     data.qpos[jadr] = targets[0]
     data.qpos[2] = 0.095
-    data.ctrl[:] = targets[0]
+    data.ctrl[:] = (
+        clamp_joint_targets(np, targets[0], limits)
+        if args.clamp_targets else targets[0]
+    )
     mujoco.mj_forward(model, data)
 
     foot_geom = [model.geom(f"{l}_foot").id for l in LEGS]
@@ -182,6 +202,9 @@ def main(argv=None):
     steps = int(round((SETTLE_S + CYCLES * CYCLE_S) / model.opt.timestep))
     settle_steps = int(round(SETTLE_S / model.opt.timestep))
     foot_counts, non_foot_contact_points, sat = [], 0, 0
+    clamped_steps = 0
+    clamped_joint_commands = 0
+    max_clamp_delta_rad = 0.0
     force_limit = model.actuator_forcerange[:, 1]   # per-actuator, from loaded model
     per_foot_steps = np.zeros(4)
     start = None
@@ -200,13 +223,28 @@ def main(argv=None):
     try:
         for s in range(steps):
             t = s * model.opt.timestep
-            data.ctrl[:] = ctrl_at(max(0.0, t - SETTLE_S)) if s >= settle_steps \
+            raw_cmd = ctrl_at(max(0.0, t - SETTLE_S)) if s >= settle_steps \
                 else targets[0]
+            step_clamp_delta = 0.0
+            step_clamped_joints = 0
+            if args.clamp_targets:
+                cmd = clamp_joint_targets(np, raw_cmd, limits)
+                delta = np.abs(cmd - raw_cmd)
+                step_clamp_delta = float(delta.max())
+                if step_clamp_delta > 0.0:
+                    step_clamped_joints = int((delta > 0.0).sum())
+                data.ctrl[:] = cmd
+            else:
+                data.ctrl[:] = raw_cmd
             mujoco.mj_step(model, data)
             done += 1
             if not np.isfinite(data.qpos).all():
                 nan_seen = True
                 break
+            if args.clamp_targets and step_clamp_delta > 0.0:
+                clamped_steps += 1
+                clamped_joint_commands += step_clamped_joints
+                max_clamp_delta_rad = max(max_clamp_delta_rad, step_clamp_delta)
             if s == settle_steps:
                 start = data.qpos[:3].copy()
             touching = set()
@@ -275,6 +313,12 @@ def main(argv=None):
     )
     RESULT.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
+    if args.clamp_targets:
+        print(
+            f"clamp_targets: enabled, clamped_steps={clamped_steps}/{res_steps}, "
+            f"clamped_joint_commands={clamped_joint_commands}, "
+            f"max_clamp_delta_rad={max_clamp_delta_rad:.9g}"
+        )
     if ts_error is not None:
         print(
             f"error: failed to write timeseries {args.timeseries}: {ts_error}",
