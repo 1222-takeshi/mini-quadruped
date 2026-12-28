@@ -5,6 +5,10 @@
 > 本パッケージで印刷する部品は、[`cad/make_parts.py`](../cad/make_parts.py)（CAD v0）による **仮の MG90S 寸法（ASSUMED）** に基づく **組立リハーサル・嵌合確認用** です（詳細は [FRAME_DESIGN.md](FRAME_DESIGN.md) および [cad/README.md](../cad/README.md) を参照）。
 > 最終的な嵌合・クリアランスは実物到着・当日実測（Issue #17）の結果に依存するため、**最終組立てグレードではありません**。実測値を反映した **CAD v1** への更新後に再印刷が必要になる可能性があります。
 
+> [!CAUTION]
+> **CadQuery 出力と Fusion 360 移植版の穴形状の差について**
+> 現状の CadQuery（[`cad/make_parts.py`](../cad/make_parts.py)）出力の STL / STEP では、リンクの軸穴が無く、デッキの穴は底が 0.5 mm 残り、サーボブラケットの軸穴は前面壁が 2 mm 残ります。CadQuery 出力から印刷した部品は、これらの穴をドリル等で貫通させる加工が必要です。一方、Fusion 360 移植版（[`cad/fusion360/MiniQuadruped/MiniQuadruped.py`](../cad/fusion360/MiniQuadruped/MiniQuadruped.py)）および [`cad/fusion360/exports/`](../cad/fusion360/exports/) のエクスポートでは、これら3種とも貫通穴になっています。
+
 組立手順・安全ルール（3歳児との共同作業分担を含む）は [ASSEMBLY_STEPS.md](ASSEMBLY_STEPS.md) を参照してください。
 
 ## 全体イメージ

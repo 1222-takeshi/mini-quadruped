@@ -2,6 +2,8 @@
 
 > **Warning — CAD v0 assumed dimensions.** The frame is CAD v0 and uses **ASSUMED MG90S dimensions (22.2 × 11.8 × 31.0 mm)**. These prints are intended for **assembly rehearsal and fit checking** only. Parts may need to be reprinted after CAD v1 uses measured dimensions.
 
+> **Caution — Hole differences between CadQuery output and Fusion 360 exports.** In the current CadQuery ([`cad/make_parts.py`](../cad/make_parts.py)) STL/STEP output, the link pivot holes are absent, the deck holes have a 0.5 mm bottom, and the servo bracket pivot hole keeps a 2 mm front wall. Parts printed from the CadQuery output need these holes opened by drilling. The Fusion 360 port ([`cad/fusion360/MiniQuadruped/MiniQuadruped.py`](../cad/fusion360/MiniQuadruped/MiniQuadruped.py)) makes all three through-holes, and its exports in [`cad/fusion360/exports/`](../cad/fusion360/exports/) have through-holes.
+
 ## Package overview
 
 This package contains **19 printed pieces** for the mini-quadruped holiday print set. The parts are listed below with their nominal dimensions and quantities.

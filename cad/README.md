@@ -33,3 +33,12 @@ cad/.venv/bin/python cad/make_parts.py         # STEP/STL into cad/out/
 script is the source of truth. v0 uses ASSUMED MG90S dimensions -
 do not print v0 for final assembly; v1 follows the measurements
 listed in `docs/FRAME_DESIGN.md`.
+
+Note on holes: in the current CadQuery STL/STEP output from
+`cad/make_parts.py`, the link pivot holes are absent, the deck holes
+have a 0.5 mm bottom, and the servo bracket pivot hole keeps a 2 mm
+front wall, so parts printed from the CadQuery output need those holes
+opened by drilling. The Fusion 360 port
+([`cad/fusion360/MiniQuadruped/MiniQuadruped.py`](fusion360/MiniQuadruped/MiniQuadruped.py))
+makes all three through-holes (with exports in
+[`cad/fusion360/exports/`](fusion360/exports/)).
