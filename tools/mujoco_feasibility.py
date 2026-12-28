@@ -6,14 +6,16 @@ From the repository root (needs the `mujoco` and `numpy` packages and g++):
     python3 tools/mujoco_feasibility.py
     python3 tools/mujoco_feasibility.py --timeseries PATH
     python3 tools/mujoco_feasibility.py --clamp-targets --timeseries PATH
+    python3 tools/mujoco_feasibility.py --servo-limit-scale 2.0 --timeseries PATH
 
 Writes simulation/mujoco_feasibility_result.json. When --timeseries PATH is
 given, also writes one JSON object per completed finite simulation step (JSONL)
 to PATH. When --clamp-targets is given, clamps each commanded joint target to
 the model's joint range before sending it to the actuators and prints a clamp
-summary line to stdout (without adding fields to the result JSON). It records
-what happened; it defines no pass/fail criterion and makes no claim that the
-gait works.
+summary line to stdout (without adding fields to the result JSON).
+--servo-limit-scale changes the assumed actuator force limit for this run.
+The runner records what happened without defining a pass/fail criterion or
+claiming that the gait works.
 """
 
 import argparse
@@ -27,6 +29,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 RESULT = ROOT / "simulation" / "mujoco_feasibility_result.json"
 MJCF = ROOT / "simulation" / "mini_quadruped.xml"
+DYNAMICS = ROOT / "simulation" / "dynamics_params.json"
 
 CYCLE_S = 1.6          # CYCLE_MS in software/firmware/quadruped_nano
 SETTLE_S = 0.5
@@ -70,6 +73,13 @@ def host_trajectory():
     return params, rows
 
 
+def positive_finite_float(value):
+    scale = float(value)
+    if not math.isfinite(scale) or scale <= 0.0:
+        raise argparse.ArgumentTypeError("expected a finite number greater than zero")
+    return scale
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=(
@@ -92,6 +102,13 @@ def parse_args(argv=None):
             "Clamp each commanded joint target to the model's joint range "
             "before sending it to the actuators."
         ),
+    )
+    parser.add_argument(
+        "--servo-limit-scale",
+        type=positive_finite_float,
+        default=1.0,
+        metavar="F",
+        help="Scale the assumed actuator force limit for this run (default: 1.0).",
     )
     return parser.parse_args(argv)
 
@@ -154,8 +171,16 @@ def main(argv=None):
 
     result = {"mujoco_version": mujoco.__version__, "gait_params": params,
               "cycle_s": CYCLE_S, "cycles": CYCLES, "settle_s": SETTLE_S}
+    saturation_tolerance = 1e-9
     try:
         model = mujoco.MjModel.from_xml_path(str(MJCF))
+        if args.servo_limit_scale != 1.0:
+            dynamics = json.loads(DYNAMICS.read_text(encoding="utf-8"))
+            effort_limit = dynamics["servo_effort_limit"]["value"] * args.servo_limit_scale
+            if not math.isfinite(effort_limit) or effort_limit <= 0.0:
+                raise ValueError("scaled actuator force limit must be finite and positive")
+            model.actuator_forcerange[:] = [[-effort_limit, effort_limit]] * model.nu
+            saturation_tolerance = min(saturation_tolerance, effort_limit * 0.5)
         data = mujoco.MjData(model)
     except Exception as exc:  # record, do not hide
         result.update(loads=False, error=repr(exc))
@@ -260,7 +285,9 @@ def main(argv=None):
             for k in touching:
                 per_foot_steps[k] += 1
             max_err = max(max_err, float(np.abs(data.ctrl - data.qpos[jadr]).max()))
-            saturated = bool((np.abs(data.actuator_force) >= force_limit - 1e-9).any())
+            saturated = bool(
+                (np.abs(data.actuator_force) >= force_limit - saturation_tolerance).any()
+            )
             sat += int(saturated)
             if ts_file is not None:
                 record = build_timeseries_record(
