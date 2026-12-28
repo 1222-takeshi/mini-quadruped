@@ -229,7 +229,7 @@ def _quat_about_x(angle_deg):
 
 def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
                       jnt_range=None, recorded_ctrls=None, init_ctrls=None,
-                      init_force_ranges=None):
+                      init_force_ranges=None, init_gains=None):
     """Build a synthetic MuJoCo module driven by a list of per-step dicts.
 
     Each entry in `step_script` may set:
@@ -269,6 +269,8 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
                 else [[-1.5, 1.5] for _ in range(8)]
             )
             self.actuator_forcerange = _FakeArray([[-0.177, 0.177] for _ in range(8)])
+            self.actuator_gainprm = [[kp, 0.0] for kp in (1.0, 2.0) * 4]
+            self.actuator_biasprm = [[0.0, -kp, -kv] for kp, kv in ((1.0, 0.03), (2.0, 0.04)) * 4]
 
         def joint(self, name):
             idx = joint_names.index(name)
@@ -296,6 +298,8 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
         def __init__(self, model):
             if init_force_ranges is not None:
                 init_force_ranges.extend(_to_nested_list(model.actuator_forcerange))
+            if init_gains is not None:
+                init_gains.extend(zip(model.actuator_gainprm, model.actuator_biasprm))
             self._model = model
             self._step_idx = 0
             self.time = 0.0
@@ -410,7 +414,7 @@ def _synthetic_trajectory(_duty=None):
 def _run_stubbed(argv, step_script, result_path, *, settle_s=0.002, cycle_s=0.004,
                  cycles=1, timestep_s=0.001, load_error=None,
                  trajectory_fn=_synthetic_trajectory, jnt_range=None,
-                 recorded_ctrls=None, init_ctrls=None, init_force_ranges=None):
+                 recorded_ctrls=None, init_ctrls=None, init_force_ranges=None, init_gains=None):
     fake_np = _make_fake_numpy()
     fake_mj = _make_fake_mujoco(
         step_script,
@@ -420,6 +424,7 @@ def _run_stubbed(argv, step_script, result_path, *, settle_s=0.002, cycle_s=0.00
         recorded_ctrls=recorded_ctrls,
         init_ctrls=init_ctrls,
         init_force_ranges=init_force_ranges,
+        init_gains=init_gains,
     )
     buf = io.StringIO()
     with mock.patch.dict(sys.modules, {"numpy": fake_np, "mujoco": fake_mj}), \
@@ -611,6 +616,61 @@ class ServoLimitScaleTest(unittest.TestCase):
             self.assertEqual(summary["fraction_steps_with_saturated_actuator"], 0.5)
             rows = [json.loads(line) for line in timeseries.read_text().splitlines()]
             self.assertEqual([row["actuator_saturated"] for row in rows], [False, False, True, True])
+
+
+class ActuatorGainScaleTest(unittest.TestCase):
+    def test_rejects_nonpositive_and_nonfinite_scales(self):
+        for flag in ("--kp-scale", "--kv-scale"):
+            for value in ("0", "-1", "nan", "inf", "bad"):
+                stderr = io.StringIO()
+                with self.subTest(flag=flag, value=value), contextlib.redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as exc:
+                        runner.parse_args([flag, value])
+                    self.assertEqual(exc.exception.code, 2)
+                    self.assertIn(f"argument {flag}:", stderr.getvalue())
+
+    def test_unit_scales_preserve_summary_timeseries_and_stdout_bytes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = Path(tmpdir) / "result.json"
+            timeseries = Path(tmpdir) / "run.jsonl"
+            args = ["--timeseries", str(timeseries)]
+            code, stdout = _run_stubbed(args, SAMPLE_SCRIPT, result)
+            self.assertEqual(code, 0)
+            baseline = (result.read_bytes(), timeseries.read_bytes(), stdout)
+
+            code, stdout = _run_stubbed(
+                args + ["--kp-scale", "1.0", "--kv-scale", "1.0"], SAMPLE_SCRIPT, result
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual((result.read_bytes(), timeseries.read_bytes(), stdout), baseline)
+
+    def test_scales_loaded_gains_before_data_initialization(self):
+        cases = [(["--kp-scale", "5"], 5.0, 1.0),
+                 (["--kv-scale", "10"], 1.0, 10.0),
+                 (["--kp-scale", "5", "--kv-scale", "10"], 5.0, 10.0)]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = Path(tmpdir) / "result.json"
+            for args, kp_scale, kv_scale in cases:
+                with self.subTest(args=args):
+                    gains, force_ranges = [], []
+                    code, _ = _run_stubbed(args, SAMPLE_SCRIPT, result,
+                                           init_gains=gains, init_force_ranges=force_ranges)
+                    self.assertEqual(code, 0)
+                    self.assertEqual(gains, [([kp * kp_scale, 0.0],
+                                              [0.0, -kp * kp_scale, -kv * kv_scale])
+                                             for kp, kv in ((1.0, 0.03), (2.0, 0.04)) * 4])
+                    self.assertEqual(force_ranges, [[-0.177, 0.177]] * 8)
+                    summary = json.loads(result.read_text())
+                    self.assertEqual(summary["gain_scales"], {"kp": kp_scale, "kv": kv_scale})
+
+    def test_rejects_overflow_when_scaling_model_gains(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = Path(tmpdir) / "result.json"
+            code, _ = _run_stubbed(["--kp-scale", "1e308"], SAMPLE_SCRIPT, result)
+            self.assertEqual(code, 1)
+            summary = json.loads(result.read_text())
+            self.assertFalse(summary["loads"])
+            self.assertIn("scaled actuator gains must be finite", summary["error"])
 
 
 class TimeseriesOutputTest(unittest.TestCase):

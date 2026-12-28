@@ -7,6 +7,7 @@ From the repository root (needs the `mujoco` and `numpy` packages and g++):
     python3 tools/mujoco_feasibility.py --timeseries PATH
     python3 tools/mujoco_feasibility.py --clamp-targets --timeseries PATH
     python3 tools/mujoco_feasibility.py --servo-limit-scale 2.0 --timeseries PATH
+    python3 tools/mujoco_feasibility.py --kp-scale 5 --kv-scale 10 --timeseries PATH
     python3 tools/mujoco_feasibility.py --duty 0.60 --timeseries PATH
 
 Writes simulation/mujoco_feasibility_result.json. When --timeseries PATH is
@@ -15,6 +16,7 @@ to PATH. When --clamp-targets is given, clamps each commanded joint target to
 the model's joint range before sending it to the actuators and prints a clamp
 summary line to stdout (without adding fields to the result JSON).
 --servo-limit-scale changes the assumed actuator force limit for this run.
+--kp-scale and --kv-scale multiply the loaded position-actuator gains for this run.
 --duty overrides the host gait's stance fraction for this run.
 The runner records what happened without defining a pass/fail criterion or
 claiming that the gait works.
@@ -134,6 +136,20 @@ def parse_args(argv=None):
         help="Scale the assumed actuator force limit for this run (default: 1.0).",
     )
     parser.add_argument(
+        "--kp-scale",
+        type=positive_finite_float,
+        default=1.0,
+        metavar="F",
+        help="Scale the assumed actuator position gain for this run (default: 1.0).",
+    )
+    parser.add_argument(
+        "--kv-scale",
+        type=positive_finite_float,
+        default=1.0,
+        metavar="F",
+        help="Scale the assumed actuator velocity gain for this run (default: 1.0).",
+    )
+    parser.add_argument(
         "--duty",
         type=duty_factor,
         metavar="F",
@@ -216,6 +232,19 @@ def main(argv=None):
     saturation_tolerance = 1e-9
     try:
         model = mujoco.MjModel.from_xml_path(str(MJCF))
+        if args.kp_scale != 1.0 or args.kv_scale != 1.0:
+            result["gain_scales"] = {"kp": args.kp_scale, "kv": args.kv_scale}
+            # MJCF position actuators use fixed gain and affine bias:
+            # force = gain[0] * ctrl + bias[1] * length + bias[2] * velocity.
+            for gain, bias in zip(model.actuator_gainprm, model.actuator_biasprm):
+                control_gain = float(gain[0]) * args.kp_scale
+                position_bias = float(bias[1]) * args.kp_scale
+                velocity_bias = float(bias[2]) * args.kv_scale
+                if not all(map(math.isfinite, (control_gain, position_bias, velocity_bias))):
+                    raise ValueError("scaled actuator gains must be finite")
+                gain[0] = control_gain
+                bias[1] = position_bias
+                bias[2] = velocity_bias
         if args.servo_limit_scale != 1.0:
             dynamics = json.loads(DYNAMICS.read_text(encoding="utf-8"))
             effort_limit = dynamics["servo_effort_limit"]["value"] * args.servo_limit_scale
