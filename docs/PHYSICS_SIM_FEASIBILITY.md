@@ -70,7 +70,35 @@ not show whether the gait would work on hardware.
 - No comparison against the real robot.
 - No servo model beyond a PD position actuator with a force limit.
 
-See [TROT_DIAGNOSIS.md](TROT_DIAGNOSIS.md) for the offline diagnosis design for why the trot falls (not implemented).
+### Optional per-step time-series output
+
+`tools/mujoco_feasibility.py` accepts an opt-in `--timeseries PATH` flag. When
+omitted, behaviour and `simulation/mujoco_feasibility_result.json` are
+unchanged. When given, the summary JSON format and contents remain unchanged
+and the runner additionally writes one JSON object per completed finite
+simulation step (JSONL) to `PATH`. No pass/fail criteria are defined.
+
+Each JSONL line contains:
+
+| field | type | meaning |
+|---|---|---|
+| `step` | integer | 0-based simulation step index (`0` to `steps_requested - 1`) |
+| `time_s` | number | post-step simulation time (`data.time`) in seconds |
+| `base_height_m` | number | post-step base Z position (`data.qpos[2]`) in meters |
+| `tilt_deg` | number | post-step angle between the base +Z axis and world +Z axis in degrees (`0` upright, `180` inverted) |
+| `foot_contact` | object | per-leg floor-contact booleans for `FL`, `FR`, `RL`, and `RR` (`true` when that foot geom contacts `floor` on that step) |
+| `actuator_saturated` | boolean | `true` if at least one actuator satisfies `abs(actuator_force) >= force_limit - 1e-9` on that step |
+
+If the model fails to load, no time-series file is created. If a step produces
+a non-finite `qpos` state, the loop stops before emitting a record for that
+step. The committed `simulation/mujoco_feasibility_result.json` above predates
+this flag, so no time-series file is committed. `tools/test_mujoco_feasibility.py`
+verifies the CLI flag, byte-identical default behaviour, and JSONL output using
+a short stubbed run without requiring `mujoco` or `numpy`.
+
+See [TROT_DIAGNOSIS.md](TROT_DIAGNOSIS.md) for the offline diagnosis design for
+why the trot falls (the Section 3 offline JSON analyser and Section 4 opt-in
+per-step time-series output are implemented).
 
 ### Reproduce
 
@@ -78,7 +106,9 @@ See [TROT_DIAGNOSIS.md](TROT_DIAGNOSIS.md) for the offline diagnosis design for 
 python3 -m venv .venv && .venv/bin/pip install mujoco numpy
 .venv/bin/python tools/make_mjcf.py
 .venv/bin/python tools/mujoco_feasibility.py
+.venv/bin/python tools/mujoco_feasibility.py --timeseries PATH
 .venv/bin/python tools/test_make_mjcf.py
+python3 tools/test_mujoco_feasibility.py
 ```
 
 ## Part 2: Isaac Lab desk check (not an install test)

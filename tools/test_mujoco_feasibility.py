@@ -1,0 +1,847 @@
+#!/usr/bin/env python3
+"""Tests for tools/mujoco_feasibility.py and its opt-in --timeseries output."""
+
+import contextlib
+import copy
+import io
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+TOOLS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS_DIR.parent
+RECORDED_RESULT = REPO_ROOT / "simulation" / "mujoco_feasibility_result.json"
+TOOL_PATH = TOOLS_DIR / "mujoco_feasibility.py"
+
+sys.path.insert(0, str(TOOLS_DIR))
+import mujoco_feasibility as runner  # noqa: E402
+
+try:
+    import mujoco as _real_mujoco
+    import numpy as _real_numpy
+except ImportError:
+    _real_mujoco = None
+    _real_numpy = None
+
+
+# --- Minimal stdlib-only numpy & mujoco stubs for fast deterministic runs ---
+
+def _to_nested_list(value):
+    if isinstance(value, _FakeArray):
+        return copy.deepcopy(value._data)
+    if isinstance(value, (list, tuple)):
+        return [_to_nested_list(v) for v in value]
+    return value
+
+
+def _flatten(nested):
+    if isinstance(nested, list):
+        out = []
+        for item in nested:
+            out.extend(_flatten(item))
+        return out
+    return [nested]
+
+
+def _infer_shape(nested):
+    if not isinstance(nested, list):
+        return ()
+    if not nested:
+        return (0,)
+    return (len(nested),) + _infer_shape(nested[0])
+
+
+def _reshape_flat(flat, shape):
+    if not shape:
+        return flat[0]
+    if len(shape) == 1:
+        return list(flat[:shape[0]])
+    stride = 1
+    for dim in shape[1:]:
+        stride *= dim
+    return [
+        _reshape_flat(flat[i * stride:(i + 1) * stride], shape[1:])
+        for i in range(shape[0])
+    ]
+
+
+def _apply_unary(nested, fn):
+    if isinstance(nested, list):
+        return [_apply_unary(v, fn) for v in nested]
+    return fn(nested)
+
+
+def _apply_binary(a, b, fn):
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) == len(b):
+            return [_apply_binary(x, y, fn) for x, y in zip(a, b)]
+        # Trailing-axis broadcast (e.g. (N, 8) op (8,))
+        if a and isinstance(a[0], list):
+            return [_apply_binary(row, b, fn) for row in a]
+        if b and isinstance(b[0], list):
+            return [_apply_binary(a, row, fn) for row in b]
+        raise ValueError(f"Incompatible shapes: {len(a)} vs {len(b)}")
+    if isinstance(a, list):
+        return [_apply_binary(x, b, fn) for x in a]
+    if isinstance(b, list):
+        return [_apply_binary(a, y, fn) for y in b]
+    return fn(a, b)
+
+
+class _FakeArray:
+    def __init__(self, data):
+        self._data = _to_nested_list(data)
+
+    @property
+    def shape(self):
+        return _infer_shape(self._data)
+
+    def __len__(self):
+        return len(self._data)
+
+    def __iter__(self):
+        for item in self._data:
+            yield _FakeArray(item) if isinstance(item, list) else item
+
+    def copy(self):
+        return _FakeArray(self._data)
+
+    def reshape(self, *shape):
+        if len(shape) == 1 and isinstance(shape[0], tuple):
+            shape = shape[0]
+        return _FakeArray(_reshape_flat(_flatten(self._data), shape))
+
+    def sum(self):
+        return sum(_flatten(self._data))
+
+    def mean(self):
+        flat = _flatten(self._data)
+        return sum(flat) / len(flat)
+
+    def min(self):
+        return min(_flatten(self._data))
+
+    def max(self):
+        return max(_flatten(self._data))
+
+    def any(self):
+        return any(_flatten(self._data))
+
+    def all(self):
+        return all(_flatten(self._data))
+
+    def __getitem__(self, key):
+        if isinstance(key, tuple):
+            return self._get_tuple(self._data, key)
+        if isinstance(key, list):
+            return _FakeArray([self._data[i] for i in key])
+        if isinstance(key, slice):
+            return _FakeArray(self._data[key])
+        item = self._data[key]
+        return _FakeArray(item) if isinstance(item, list) else item
+
+    def _get_tuple(self, node, keys):
+        first, *rest = keys
+        if isinstance(first, slice):
+            selected = node[first]
+            if not rest:
+                return _FakeArray(selected)
+            res = [self._get_tuple(item, rest) for item in selected]
+            return _FakeArray([_to_nested_list(r) for r in res])
+        item = node[first]
+        if not rest:
+            return _FakeArray(item) if isinstance(item, list) else item
+        return self._get_tuple(item, rest)
+
+    def __setitem__(self, key, value):
+        val = _to_nested_list(value)
+        if isinstance(key, list):
+            for idx, v in zip(key, val):
+                self._data[idx] = v
+        elif isinstance(key, slice):
+            self._data[key] = val
+        else:
+            self._data[key] = val
+
+    def _binop(self, other, fn):
+        rhs = other._data if isinstance(other, _FakeArray) else other
+        return _FakeArray(_apply_binary(self._data, rhs, fn))
+
+    def __add__(self, other):
+        return self._binop(other, lambda a, b: a + b)
+
+    def __sub__(self, other):
+        return self._binop(other, lambda a, b: a - b)
+
+    def __mul__(self, other):
+        return self._binop(other, lambda a, b: a * b)
+
+    def __lt__(self, other):
+        return self._binop(other, lambda a, b: a < b)
+
+    def __gt__(self, other):
+        return self._binop(other, lambda a, b: a > b)
+
+    def __ge__(self, other):
+        return self._binop(other, lambda a, b: a >= b)
+
+    def __or__(self, other):
+        return self._binop(other, lambda a, b: bool(a) or bool(b))
+
+
+def _make_fake_numpy():
+    mod = types.ModuleType("numpy")
+    mod.array = lambda obj: _FakeArray(obj)
+    mod.zeros = lambda shape: _FakeArray(
+        _reshape_flat([0.0] * (shape if isinstance(shape, int) else math.prod(shape)),
+                      (shape,) if isinstance(shape, int) else shape)
+    )
+    mod.radians = lambda arr: _FakeArray(_apply_unary(_to_nested_list(arr), math.radians))
+    mod.isfinite = lambda arr: _FakeArray(_apply_unary(_to_nested_list(arr), math.isfinite))
+    mod.abs = lambda arr: _FakeArray(_apply_unary(_to_nested_list(arr), abs))
+    return mod
+
+
+def _quat_about_x(angle_deg):
+    half = math.radians(angle_deg) / 2.0
+    return [math.cos(half), math.sin(half), 0.0, 0.0]
+
+
+def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None):
+    """Build a synthetic MuJoCo module driven by a list of per-step dicts.
+
+    Each entry in `step_script` may set:
+      - pos: [x, y, z]
+      - quat: [w, x, y, z]
+      - q_joints: list of 8 joint angles (rad)
+      - contacts: list of (geom_name_1, geom_name_2)
+      - forces: list of 8 actuator forces (N m)
+      - nan_qpos: bool (if True, injects float('nan') into qpos[2])
+    """
+    mod = types.ModuleType("mujoco")
+    mod.__version__ = "4.2.0-stub"
+
+    geom_ids = {
+        "floor": 0,
+        "FL_foot": 1,
+        "FR_foot": 2,
+        "RL_foot": 3,
+        "RR_foot": 4,
+        "chassis": 5,
+    }
+    joint_names = [f"{leg}_{j}" for leg in runner.LEGS for j in ("hip", "knee")]
+
+    class FakeModel:
+        def __init__(self):
+            self.opt = types.SimpleNamespace(timestep=timestep_s)
+            self.nbody = 10
+            self.nu = 8
+            self.body_mass = _FakeArray([0.1172] + [0.025] * 8 + [0.0])
+            self.jnt_range = _FakeArray([[-1.5, 1.5] for _ in range(8)])
+            self.actuator_forcerange = _FakeArray([[-0.177, 0.177] for _ in range(8)])
+
+        def joint(self, name):
+            idx = joint_names.index(name)
+            return types.SimpleNamespace(id=idx, qposadr=[7 + idx])
+
+        def geom(self, name):
+            return types.SimpleNamespace(id=geom_ids[name])
+
+    class FakeMjModel:
+        @staticmethod
+        def from_xml_path(_path):
+            if load_error is not None:
+                raise load_error
+            return FakeModel()
+
+    class FakeMjData:
+        def __init__(self, model):
+            self._model = model
+            self._step_idx = 0
+            self.time = 0.0
+            self.qpos = _FakeArray([0.0, 0.0, 0.095, 1.0, 0.0, 0.0, 0.0] + [0.0] * 8)
+            self.ctrl = _FakeArray([0.0] * 8)
+            self.actuator_force = _FakeArray([0.0] * 8)
+            self.contact = []
+            self.ncon = 0
+            self._bodies = {
+                f"{leg}_upper": types.SimpleNamespace(xpos=[0.0, 0.0, 0.095])
+                for leg in runner.LEGS
+            }
+            self._sites = {
+                f"{leg}_tip": types.SimpleNamespace(xpos=[0.0, 0.0, 0.0])
+                for leg in runner.LEGS
+            }
+
+        def body(self, name):
+            return self._bodies[name]
+
+        def site(self, name):
+            return self._sites[name]
+
+    def mj_forward(_model, _data):
+        return None
+
+    def mj_resetData(_model, data):
+        data._step_idx = 0
+        data.time = 0.0
+        data.qpos = _FakeArray([0.0, 0.0, 0.095, 1.0, 0.0, 0.0, 0.0] + [0.0] * 8)
+        data.ctrl = _FakeArray([0.0] * 8)
+        data.actuator_force = _FakeArray([0.0] * 8)
+        data.contact = []
+        data.ncon = 0
+
+    def mj_step(model, data):
+        idx = data._step_idx
+        data._step_idx += 1
+        data.time = round(data.time + model.opt.timestep, 12)
+        entry = step_script[min(idx, len(step_script) - 1)]
+        if entry.get("raise_error") is not None:
+            raise entry["raise_error"]
+        pos = list(entry.get("pos", [0.0, 0.0, 0.095]))
+        if entry.get("nan_qpos"):
+            pos[2] = float("nan")
+        quat = list(entry.get("quat", [1.0, 0.0, 0.0, 0.0]))
+        q_joints = list(entry.get("q_joints", list(data.ctrl)))
+        data.qpos = _FakeArray(pos + quat + q_joints)
+        data.actuator_force = _FakeArray(list(entry.get("forces", [0.0] * 8)))
+        contacts = [
+            types.SimpleNamespace(geom1=geom_ids[a], geom2=geom_ids[b])
+            for a, b in entry.get("contacts", [])
+        ]
+        data.contact = contacts
+        data.ncon = len(contacts)
+
+    def mju_quat2Mat(rot, quat):
+        w, x, y, z = [float(v) for v in quat]
+        mat = [
+            1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w),
+            2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w),
+            2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y),
+        ]
+        rot[:] = mat
+
+    mod.MjModel = FakeMjModel
+    mod.MjData = FakeMjData
+    mod.mj_forward = mj_forward
+    mod.mj_resetData = mj_resetData
+    mod.mj_step = mj_step
+    mod.mju_quat2Mat = mju_quat2Mat
+    return mod
+
+
+def _synthetic_trajectory():
+    params = {
+        "steps_per_cycle": 4,
+        "hip_height_mm": 95.0,
+        "stride_mm": 36.0,
+        "duty": 0.5,
+        "knee_offset_deg": -25.0,
+    }
+    # 4 samples; each row has 8 servo angles + 8 foot (x, z) mm coordinates.
+    rows = [
+        [90.0, 65.0] * 4 + [0.0, 95.0] * 4,
+        [92.0, 63.0] * 4 + [2.0, 95.0] * 4,
+        [90.0, 65.0] * 4 + [0.0, 95.0] * 4,
+        [88.0, 67.0] * 4 + [-2.0, 95.0] * 4,
+    ]
+    return params, rows
+
+
+def _run_stubbed(argv, step_script, result_path, *, settle_s=0.002, cycle_s=0.004,
+                 cycles=1, timestep_s=0.001, load_error=None):
+    fake_np = _make_fake_numpy()
+    fake_mj = _make_fake_mujoco(step_script, timestep_s=timestep_s, load_error=load_error)
+    buf = io.StringIO()
+    with mock.patch.dict(sys.modules, {"numpy": fake_np, "mujoco": fake_mj}), \
+            mock.patch.object(runner, "RESULT", result_path), \
+            mock.patch.object(runner, "SETTLE_S", settle_s), \
+            mock.patch.object(runner, "CYCLE_S", cycle_s), \
+            mock.patch.object(runner, "CYCLES", cycles), \
+            mock.patch.object(runner, "host_trajectory", _synthetic_trajectory), \
+            contextlib.redirect_stdout(buf):
+        code = runner.main(argv)
+    return code, buf.getvalue()
+
+
+SAMPLE_SCRIPT = [
+    # Step 0 (hold): upright, all 4 feet on floor, unsaturated
+    {
+        "pos": [0.0, 0.0, 0.095],
+        "quat": _quat_about_x(0.0),
+        "contacts": [("floor", "FL_foot"), ("floor", "FR_foot"),
+                     ("floor", "RL_foot"), ("floor", "RR_foot")],
+        "forces": [0.05] * 8,
+    },
+    # Step 1 (hold): slight tilt, diagonal FL+RR in contact, unsaturated
+    {
+        "pos": [0.001, 0.0, 0.094],
+        "quat": _quat_about_x(10.0),
+        "contacts": [("FL_foot", "floor"), ("RR_foot", "floor")],
+        "forces": [0.10] * 8,
+    },
+    # Step 2 (gait start): 45 deg tilt, FR+RL in contact + non-foot floor contact, positive saturation
+    {
+        "pos": [0.005, -0.002, 0.088],
+        "quat": _quat_about_x(45.0),
+        "contacts": [("floor", "FR_foot"), ("floor", "RL_foot"), ("floor", "chassis")],
+        "forces": [0.0, 0.177, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    },
+    # Step 3: 90 deg tilt, only FL touching + non-floor contact ignored, negative saturation
+    {
+        "pos": [0.010, -0.010, 0.070],
+        "quat": _quat_about_x(90.0),
+        "contacts": [("floor", "FL_foot"), ("FR_foot", "chassis")],
+        "forces": [0.0, 0.0, -0.177, 0.0, 0.0, 0.0, 0.0, 0.0],
+    },
+    # Step 4: 135 deg tilt, no feet on floor, chassis on floor, unsaturated
+    {
+        "pos": [0.012, -0.020, 0.055],
+        "quat": _quat_about_x(135.0),
+        "contacts": [("floor", "chassis"), ("chassis", "floor")],
+        "forces": [0.02] * 8,
+    },
+    # Step 5: 180 deg inverted, no feet on floor, saturated
+    {
+        "pos": [0.015, -0.030, 0.050],
+        "quat": _quat_about_x(180.0),
+        "contacts": [("floor", "chassis")],
+        "forces": [0.20, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    },
+]
+
+
+class CliParsingTest(unittest.TestCase):
+    def test_default_args_disable_timeseries(self):
+        args = runner.parse_args([])
+        self.assertIsNone(args.timeseries)
+
+    def test_timeseries_flag_parses_path(self):
+        args = runner.parse_args(["--timeseries", "out/ts.jsonl"])
+        self.assertEqual(args.timeseries, Path("out/ts.jsonl"))
+
+    def test_help_flag_runs_without_mujoco_or_numpy(self):
+        proc = subprocess.run(
+            [sys.executable, str(TOOL_PATH), "--help"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("--timeseries", proc.stdout)
+
+    def test_unknown_flag_exits_with_code_2(self):
+        proc = subprocess.run(
+            [sys.executable, str(TOOL_PATH), "--unknown-flag"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 2)
+
+
+class TimeseriesOutputTest(unittest.TestCase):
+    def test_default_behaviour_byte_identical_and_result_schema_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_default = tmp / "default_result.json"
+            res_with_ts = tmp / "with_ts_result.json"
+            ts_path = tmp / "nested" / "run.jsonl"
+
+            code_default, out_default = _run_stubbed([], SAMPLE_SCRIPT, res_default)
+            files_after_default = sorted(p.name for p in tmp.iterdir())
+            self.assertEqual(files_after_default, ["default_result.json"])
+
+            code_ts, out_ts = _run_stubbed(
+                ["--timeseries", str(ts_path)], SAMPLE_SCRIPT, res_with_ts
+            )
+
+            self.assertEqual(code_default, 0)
+            self.assertEqual(code_ts, 0)
+            self.assertEqual(res_default.read_bytes(), res_with_ts.read_bytes())
+            self.assertEqual(out_default, out_ts)
+
+            # Existing result JSON key set and key order must match committed file.
+            committed_keys = list(json.loads(RECORDED_RESULT.read_text(encoding="utf-8")).keys())
+            actual_result = json.loads(res_default.read_text(encoding="utf-8"))
+            self.assertEqual(list(actual_result.keys()), committed_keys)
+            self.assertTrue(ts_path.is_file())
+
+    def test_timeseries_jsonl_records_and_aggregate_consistency(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_path = tmp / "result.json"
+            ts_path = tmp / "steps.jsonl"
+
+            code, _ = _run_stubbed(
+                ["--timeseries", str(ts_path)], SAMPLE_SCRIPT, res_path
+            )
+            self.assertEqual(code, 0)
+
+            result = json.loads(res_path.read_text(encoding="utf-8"))
+            lines = ts_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), len(SAMPLE_SCRIPT))
+            self.assertEqual(len(lines), result["steps_completed"])
+
+            records = [json.loads(line) for line in lines]
+            expected_keys = [
+                "step",
+                "time_s",
+                "base_height_m",
+                "tilt_deg",
+                "foot_contact",
+                "actuator_saturated",
+            ]
+            expected_tilts = [0.0, 10.0, 45.0, 90.0, 135.0, 180.0]
+            expected_heights = [0.095, 0.094, 0.088, 0.070, 0.055, 0.050]
+            expected_contacts = [
+                {"FL": True, "FR": True, "RL": True, "RR": True},
+                {"FL": True, "FR": False, "RL": False, "RR": True},
+                {"FL": False, "FR": True, "RL": True, "RR": False},
+                {"FL": True, "FR": False, "RL": False, "RR": False},
+                {"FL": False, "FR": False, "RL": False, "RR": False},
+                {"FL": False, "FR": False, "RL": False, "RR": False},
+            ]
+            expected_sat = [False, False, True, True, False, True]
+
+            for idx, rec in enumerate(records):
+                self.assertEqual(list(rec.keys()), expected_keys)
+                self.assertIs(type(rec["step"]), int)
+                self.assertEqual(rec["step"], idx)
+                self.assertIs(type(rec["time_s"]), float)
+                self.assertAlmostEqual(rec["time_s"], (idx + 1) * 0.001, places=12)
+                self.assertIs(type(rec["base_height_m"]), float)
+                self.assertAlmostEqual(rec["base_height_m"], expected_heights[idx], places=12)
+                self.assertIs(type(rec["tilt_deg"]), float)
+                self.assertAlmostEqual(rec["tilt_deg"], expected_tilts[idx], places=9)
+                self.assertEqual(list(rec["foot_contact"].keys()), runner.LEGS)
+                for leg in runner.LEGS:
+                    self.assertIs(type(rec["foot_contact"][leg]), bool)
+                self.assertEqual(rec["foot_contact"], expected_contacts[idx])
+                self.assertIs(type(rec["actuator_saturated"]), bool)
+                self.assertEqual(rec["actuator_saturated"], expected_sat[idx])
+
+            # Cross-check per-step JSONL against summary JSON aggregates.
+            n = len(records)
+            self.assertAlmostEqual(
+                records[-1]["base_height_m"], result["final_base_height_m"], places=12
+            )
+            self.assertAlmostEqual(
+                records[-1]["tilt_deg"], result["final_tilt_deg"], places=12
+            )
+            for leg in runner.LEGS:
+                frac = sum(1 for r in records if r["foot_contact"][leg]) / n
+                self.assertAlmostEqual(
+                    frac, result["foot_contact_fraction_per_leg"][leg], places=12
+                )
+            counts = [sum(r["foot_contact"].values()) for r in records]
+            self.assertAlmostEqual(sum(counts) / n, result["foot_contact_count_mean"], places=12)
+            self.assertEqual(min(counts), result["foot_contact_count_min"])
+            self.assertEqual(max(counts), result["foot_contact_count_max"])
+            sat_frac = sum(1 for r in records if r["actuator_saturated"]) / n
+            self.assertAlmostEqual(
+                sat_frac, result["fraction_steps_with_saturated_actuator"], places=12
+            )
+
+    def test_load_failure_does_not_create_timeseries_file(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_path = tmp / "result.json"
+            ts_path = tmp / "should_not_exist.jsonl"
+
+            code, out = _run_stubbed(
+                ["--timeseries", str(ts_path)],
+                SAMPLE_SCRIPT,
+                res_path,
+                load_error=RuntimeError("bad xml"),
+            )
+            self.assertEqual(code, 1)
+            self.assertIn("model failed to load:", out)
+            self.assertFalse(ts_path.exists())
+            result = json.loads(res_path.read_text(encoding="utf-8"))
+            self.assertFalse(result["loads"])
+            self.assertIn("RuntimeError", result["error"])
+
+    def test_nan_state_stops_before_emitting_non_finite_record(self):
+        script_with_nan = [
+            SAMPLE_SCRIPT[0],
+            SAMPLE_SCRIPT[1],
+            {**SAMPLE_SCRIPT[2], "nan_qpos": True},
+            SAMPLE_SCRIPT[3],
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_path = tmp / "result.json"
+            ts_path = tmp / "nan_run.jsonl"
+
+            code, _ = _run_stubbed(
+                ["--timeseries", str(ts_path)],
+                script_with_nan,
+                res_path,
+                settle_s=0.002,
+                cycle_s=0.002,
+                cycles=1,
+            )
+            self.assertEqual(code, 0)
+            result = json.loads(res_path.read_text(encoding="utf-8"))
+            self.assertTrue(result["nan_or_inf_state"])
+            self.assertEqual(result["steps_completed"], 3)
+
+            lines = ts_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 2)
+            records = [json.loads(line) for line in lines]
+            self.assertEqual([r["step"] for r in records], [0, 1])
+            for rec in records:
+                self.assertTrue(math.isfinite(rec["base_height_m"]))
+                self.assertTrue(math.isfinite(rec["tilt_deg"]))
+
+    def test_step_exception_records_prior_steps_and_closes_file(self):
+        script_with_error = [
+            SAMPLE_SCRIPT[0],
+            SAMPLE_SCRIPT[1],
+            {**SAMPLE_SCRIPT[2], "raise_error": RuntimeError("step boom")},
+            SAMPLE_SCRIPT[3],
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_path = tmp / "result.json"
+            ts_path = tmp / "err_run.jsonl"
+
+            code, _ = _run_stubbed(
+                ["--timeseries", str(ts_path)],
+                script_with_error,
+                res_path,
+                settle_s=0.002,
+                cycle_s=0.002,
+                cycles=1,
+            )
+            self.assertEqual(code, 0)
+            result = json.loads(res_path.read_text(encoding="utf-8"))
+            self.assertIn("step boom", result["step_error"])
+            self.assertEqual(result["steps_completed"], 2)
+
+            lines = ts_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertEqual([json.loads(line)["step"] for line in lines], [0, 1])
+
+    def test_same_path_as_summary_rejected_before_opening_files(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_path = tmp / "result.json"
+            sentinel = '{"sentinel": true}\n'
+            res_path.write_text(sentinel, encoding="utf-8")
+            link_to_existing = tmp / "alias.json"
+            link_to_existing.symlink_to(res_path)
+
+            for ts_arg in (res_path, link_to_existing):
+                out_buf = io.StringIO()
+                err_buf = io.StringIO()
+                with mock.patch.object(runner, "RESULT", res_path), \
+                        mock.patch.object(
+                            runner,
+                            "host_trajectory",
+                            side_effect=AssertionError("should reject before running"),
+                        ), \
+                        contextlib.redirect_stdout(out_buf), \
+                        contextlib.redirect_stderr(err_buf):
+                    code = runner.main(["--timeseries", str(ts_arg)])
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out_buf.getvalue(), "")
+                self.assertIn("--timeseries", err_buf.getvalue())
+                self.assertEqual(res_path.read_text(encoding="utf-8"), sentinel)
+
+            # Non-existent summary target reached via '..' or dangling symlink.
+            missing_res = tmp / "missing_result.json"
+            dotdot_alias = tmp / "nonexistent_sub" / ".." / "missing_result.json"
+            dangling_link = tmp / "dangling.json"
+            dangling_link.symlink_to(missing_res)
+
+            for ts_arg in (dotdot_alias, dangling_link):
+                out_buf = io.StringIO()
+                err_buf = io.StringIO()
+                with mock.patch.object(runner, "RESULT", missing_res), \
+                        mock.patch.object(
+                            runner,
+                            "host_trajectory",
+                            side_effect=AssertionError("should reject before running"),
+                        ), \
+                        contextlib.redirect_stdout(out_buf), \
+                        contextlib.redirect_stderr(err_buf):
+                    code = runner.main(["--timeseries", str(ts_arg)])
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out_buf.getvalue(), "")
+                self.assertIn("--timeseries", err_buf.getvalue())
+                self.assertFalse(missing_res.exists())
+                self.assertFalse((tmp / "nonexistent_sub").exists())
+
+    def test_timeseries_write_failure_completes_simulation_and_writes_summary(self):
+        class FailingWriter:
+            def __init__(self):
+                self.write_calls = 0
+                self.closed = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                self.close()
+
+            def write(self, _text):
+                self.write_calls += 1
+                if self.write_calls >= 3:
+                    raise OSError("disk full")
+                return len(_text)
+
+            def close(self):
+                self.closed = True
+                raise OSError("flush failed on close")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_baseline = tmp / "baseline.json"
+            res_path = tmp / "result.json"
+            ts_path = tmp / "failing.jsonl"
+
+            base_code, _ = _run_stubbed([], SAMPLE_SCRIPT, res_baseline)
+            self.assertEqual(base_code, 0)
+
+            writer = FailingWriter()
+            real_open = Path.open
+
+            def patched_open(path_self, *args, **kwargs):
+                if path_self == ts_path:
+                    return writer
+                return real_open(path_self, *args, **kwargs)
+
+            err_buf = io.StringIO()
+            with mock.patch.object(Path, "open", patched_open), \
+                    contextlib.redirect_stderr(err_buf):
+                code, _ = _run_stubbed(
+                    ["--timeseries", str(ts_path)], SAMPLE_SCRIPT, res_path
+                )
+
+            self.assertNotEqual(code, 0)
+            self.assertIn("disk full", err_buf.getvalue())
+            self.assertTrue(res_path.is_file())
+            self.assertEqual(res_path.read_bytes(), res_baseline.read_bytes())
+            result = json.loads(res_path.read_text(encoding="utf-8"))
+            self.assertEqual(result["steps_completed"], len(SAMPLE_SCRIPT))
+            self.assertIsNone(result["step_error"])
+            self.assertEqual(writer.write_calls, 3)
+            self.assertTrue(writer.closed)
+
+    def test_timeseries_close_failure_preserves_summary_and_exits_nonzero(self):
+        class FailingCloseWriter:
+            def __init__(self):
+                self.write_calls = 0
+                self.closed = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                self.close()
+
+            def write(self, text):
+                self.write_calls += 1
+                return len(text)
+
+            def close(self):
+                self.closed = True
+                raise OSError("close flush failed")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_path = tmp / "result.json"
+            ts_path = tmp / "close_fail.jsonl"
+
+            writer = FailingCloseWriter()
+            real_open = Path.open
+
+            def patched_open(path_self, *args, **kwargs):
+                if path_self == ts_path:
+                    return writer
+                return real_open(path_self, *args, **kwargs)
+
+            err_buf = io.StringIO()
+            with mock.patch.object(Path, "open", patched_open), \
+                    contextlib.redirect_stderr(err_buf):
+                code, _ = _run_stubbed(
+                    ["--timeseries", str(ts_path)], SAMPLE_SCRIPT, res_path
+                )
+
+            self.assertNotEqual(code, 0)
+            self.assertIn("close flush failed", err_buf.getvalue())
+            self.assertTrue(res_path.is_file())
+            result = json.loads(res_path.read_text(encoding="utf-8"))
+            self.assertEqual(result["steps_completed"], len(SAMPLE_SCRIPT))
+            self.assertIsNone(result["step_error"])
+            self.assertEqual(writer.write_calls, len(SAMPLE_SCRIPT))
+            self.assertTrue(writer.closed)
+
+    @unittest.skipUnless(Path("/dev/full").exists(), "/dev/full not available")
+    def test_timeseries_dev_full_completes_simulation_and_writes_summary(self):
+        cases = [
+            # Short run: writes buffer in memory and fail on close().
+            ("close_flush", 0.002, 0.004, len(SAMPLE_SCRIPT)),
+            # Longer run (>8 KiB): write() fails mid-run and close() also fails.
+            ("mid_run_write", 0.002, 0.118, 120),
+        ]
+        for label, settle_s, cycle_s, expected_steps in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmpdir:
+                res_path = Path(tmpdir) / "result.json"
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    code, _ = _run_stubbed(
+                        ["--timeseries", "/dev/full"],
+                        SAMPLE_SCRIPT,
+                        res_path,
+                        settle_s=settle_s,
+                        cycle_s=cycle_s,
+                        cycles=1,
+                        timestep_s=0.001,
+                    )
+                self.assertNotEqual(code, 0)
+                self.assertIn("/dev/full", err_buf.getvalue())
+                self.assertTrue(res_path.is_file())
+                result = json.loads(res_path.read_text(encoding="utf-8"))
+                self.assertEqual(result["steps_completed"], expected_steps)
+                self.assertIsNone(result["step_error"])
+
+    @unittest.skipIf(_real_mujoco is None or _real_numpy is None,
+                     "mujoco and numpy packages not installed")
+    def test_short_real_mujoco_run_writes_valid_timeseries(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_path = tmp / "result.json"
+            ts_path = tmp / "real.jsonl"
+            buf = io.StringIO()
+            with mock.patch.object(runner, "RESULT", res_path), \
+                    mock.patch.object(runner, "SETTLE_S", 0.001), \
+                    mock.patch.object(runner, "CYCLE_S", 0.001), \
+                    mock.patch.object(runner, "CYCLES", 1), \
+                    mock.patch.object(runner, "host_trajectory", _synthetic_trajectory), \
+                    contextlib.redirect_stdout(buf):
+                code = runner.main(["--timeseries", str(ts_path)])
+            self.assertEqual(code, 0)
+            result = json.loads(res_path.read_text(encoding="utf-8"))
+            lines = ts_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), result["steps_completed"])
+            records = [json.loads(line) for line in lines]
+            self.assertEqual([r["step"] for r in records], list(range(len(records))))
+            self.assertAlmostEqual(
+                records[-1]["base_height_m"], result["final_base_height_m"], places=12
+            )
+            self.assertAlmostEqual(
+                records[-1]["tilt_deg"], result["final_tilt_deg"], places=12
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
