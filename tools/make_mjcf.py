@@ -13,7 +13,7 @@ forward, y left, z up, hip/knee axes about -Y, joint zero = servo zero
 
 Inertias are uniform boxes on the full-length link boxes (as in make_urdf.py).
 The lower-link collision box is shorter than that box: it ends at the foot
-sphere centre (length l2 - FOOT_RADIUS) so it stays above the sphere bottom.
+sphere centre minus a further 1.96 mm to clear the sphere bottom when tilted.
 Mass/inertia/COM of the lower link are unchanged by this collision shortening.
 Actuator gains, floor friction and timestep are simulation-tuning
 assumptions, NOT measurements (dynamics_params.json lists them unmeasured).
