@@ -191,3 +191,6 @@ jobs:
 
       - name: Test profile apply-captures tool
         run: python3 tools/test_profile_apply_captures.py
+
+      - name: Test offline trot result analyser
+        run: python3 tools/test_trot_result_analyser.py
