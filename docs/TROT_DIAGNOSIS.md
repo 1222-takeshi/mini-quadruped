@@ -180,9 +180,9 @@ servo force/velocity limits, lag, contact properties, or inertias.
   It does not accept or merge multiple run files.
 - **No simulation execution:** Performs only schema validation, arithmetic
   cross-checks, and structured reporting on already-recorded numbers.
-- **No pass/fail criteria:** Emits descriptive facts, exact derived counts, and
-  explicit indeterminacy statements—never a pass/fail verdict or invented
-  threshold.
+- **No pass/fail criteria:** Emits descriptive facts, explicitly labeled
+  approximate counts derived from stored fractions, and explicit indeterminacy
+  statements—never a pass/fail verdict or invented threshold.
 
 ### Inputs
 
@@ -221,12 +221,13 @@ servo force/velocity limits, lag, contact properties, or inertias.
      height change `final_base_height_m - position_at_gait_start_m[2]` plus
      start-height offset `position_at_gait_start_m[2] - hip_height_mm / 1000`.
    - Echo `final_tilt_deg`.
-3. **Exact count conversions over `steps_completed`:**
-   - Convert `foot_contact_fraction_per_leg` to step counts
-     (`fraction * steps_completed`) for `FL`, `FR`, `RL`, `RR`, verify their
-     sum divided by `steps_completed` matches `foot_contact_count_mean`, and
-     report diagonal (`FL + RR` vs `FR + RL`), front/rear (`FL + FR` vs
-     `RL + RR`), and left/right (`FL + RL` vs `FR + RR`) contact-step sums.
+3. **Approximate count estimates from stored fractions over `steps_completed`:**
+   - Estimate approximate step counts from `foot_contact_fraction_per_leg`
+     (`fraction * steps_completed`, explicitly labeled as approximations rather
+     than recorded integers) for `FL`, `FR`, `RL`, `RR`, verify the sum of
+     leg fractions matches `foot_contact_count_mean`, and report approximate
+     diagonal (`FL + RR` vs `FR + RL`), front/rear (`FL + FR` vs `RL + RR`),
+     and left/right (`FL + RL` vs `FR + RR`) contact-step sums.
    - Compare each leg's contact fraction against the hold-phase share
      `hold_steps / steps_completed` to flag whether total contact steps are
      smaller than the hold phase alone.
@@ -234,8 +235,9 @@ servo force/velocity limits, lag, contact properties, or inertias.
      `non_foot_floor_contact_points_summed_over_steps / steps_completed`,
      explicitly labeling the result as contact points per step (not a fraction
      of steps, since multiple contact points can occur in one step).
-   - Convert `fraction_steps_with_saturated_actuator` to saturated step count
-     and unsaturated step count (`steps_completed - saturated_steps`), printing
+   - Estimate approximate saturated step count and unsaturated step count
+     (`steps_completed - saturated_steps`, explicitly labeled as
+     approximations) from `fraction_steps_with_saturated_actuator`, printing
      them alongside `hold_steps` and `gait_steps` with an explicit note that
      the JSON does not identify *which* steps were saturated.
 4. **Descriptive hypothesis summary:**

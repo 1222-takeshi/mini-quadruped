@@ -217,6 +217,24 @@ def _maybe_exact_int(value: float, tol: float = INT_RECONSTRUCTION_TOL) -> tuple
     return (int(nearest) if within else None), within
 
 
+def _classify_step_count(
+    raw_value: float,
+    tol: float = INT_RECONSTRUCTION_TOL,
+) -> tuple[int | float, bool, bool]:
+    """Classify a computed step count as exact integer, rounded near-integer, or raw float.
+
+    Returns (display_value, is_exact_integer, is_rounded).
+    """
+    if not math.isfinite(raw_value):
+        return raw_value, False, False
+    if raw_value.is_integer():
+        return int(raw_value), True, False
+    nearest = int(round(raw_value))
+    if abs(raw_value - nearest) <= tol:
+        return nearest, False, True
+    return raw_value, False, False
+
+
 def estimate_count_from_fraction(
     fraction: float,
     steps_completed: int,
@@ -334,19 +352,19 @@ def analyse_result(data: dict[str, Any], *, input_file: str = "<in-memory>") -> 
     }
 
     # 2. Step accounting and model/numerical integrity
-    hold_steps_exact_float = settle_s / timestep_s
-    gait_steps_exact_float = (cycles * cycle_s) / timestep_s
-    hold_steps_int, hold_is_int = _maybe_exact_int(hold_steps_exact_float)
-    gait_steps_int, gait_is_int = _maybe_exact_int(gait_steps_exact_float)
-    hold_steps_value: int | float = hold_steps_int if hold_is_int else hold_steps_exact_float
-    gait_steps_value: int | float = gait_steps_int if gait_is_int else gait_steps_exact_float
-    expected_steps_float = hold_steps_exact_float + gait_steps_exact_float
-    expected_steps_int, expected_is_int = _maybe_exact_int(expected_steps_float)
-    expected_steps_value: int | float = expected_steps_int if expected_is_int else expected_steps_float
+    hold_steps_raw = settle_s / timestep_s
+    gait_steps_raw = (cycles * cycle_s) / timestep_s
+    expected_steps_raw = hold_steps_raw + gait_steps_raw
+
+    hold_steps_value, hold_is_exact_int, hold_is_rounded = _classify_step_count(hold_steps_raw)
+    gait_steps_value, gait_is_exact_int, gait_is_rounded = _classify_step_count(gait_steps_raw)
+    expected_steps_value, expected_is_exact_int, expected_is_rounded = _classify_step_count(
+        expected_steps_raw
+    )
 
     if steps_completed > 0:
-        hold_phase_share: float | None = float(hold_steps_value) / steps_completed
-        gait_phase_share: float | None = float(gait_steps_value) / steps_completed
+        hold_phase_share: float | None = hold_steps_raw / steps_completed
+        gait_phase_share: float | None = gait_steps_raw / steps_completed
         hold_steps_pct: float | None = hold_phase_share * 100.0
         gait_steps_pct: float | None = gait_phase_share * 100.0
     else:
@@ -357,22 +375,28 @@ def analyse_result(data: dict[str, Any], *, input_file: str = "<in-memory>") -> 
 
     accounting = {
         "hold_steps": hold_steps_value,
-        "hold_steps_exact_integer": hold_is_int,
+        "hold_steps_raw": hold_steps_raw,
+        "hold_steps_exact_integer": hold_is_exact_int,
+        "hold_steps_rounded": hold_is_rounded,
         "hold_phase_share_of_completed": hold_phase_share,
         "hold_steps_pct_of_completed": hold_steps_pct,
         "gait_steps": gait_steps_value,
-        "gait_steps_exact_integer": gait_is_int,
+        "gait_steps_raw": gait_steps_raw,
+        "gait_steps_exact_integer": gait_is_exact_int,
+        "gait_steps_rounded": gait_is_rounded,
         "gait_phase_share_of_completed": gait_phase_share,
         "gait_steps_pct_of_completed": gait_steps_pct,
         "expected_steps": expected_steps_value,
-        "expected_steps_exact_integer": expected_is_int,
+        "expected_steps_raw": expected_steps_raw,
+        "expected_steps_exact_integer": expected_is_exact_int,
+        "expected_steps_rounded": expected_is_rounded,
         "steps_requested": steps_requested,
         "steps_completed": steps_completed,
         "expected_matches_requested": (
-            expected_is_int and expected_steps_int == steps_requested
+            expected_is_exact_int and expected_steps_value == steps_requested
         ),
         "expected_matches_completed": (
-            expected_is_int and expected_steps_int == steps_completed
+            expected_is_exact_int and expected_steps_value == steps_completed
         ),
         "completed_matches_requested": steps_completed == steps_requested,
         "loads": bool(validated["loads"]),
@@ -577,7 +601,13 @@ def analyse_result(data: dict[str, Any], *, input_file: str = "<in-memory>") -> 
             "saturated_steps_approximate": saturated_steps_est,
             "unsaturated_steps_approximate": unsaturated_steps_est,
             "hold_steps_reference": hold_steps_value,
+            "hold_steps_reference_raw": hold_steps_raw,
+            "hold_steps_reference_exact_integer": hold_is_exact_int,
+            "hold_steps_reference_rounded": hold_is_rounded,
             "gait_steps_reference": gait_steps_value,
+            "gait_steps_reference_raw": gait_steps_raw,
+            "gait_steps_reference_exact_integer": gait_is_exact_int,
+            "gait_steps_reference_rounded": gait_is_rounded,
             "note": (
                 "Saturated and unsaturated step counts are approximations reconstructed "
                 "from the stored fraction over steps_completed, not recorded integers. "
@@ -778,6 +808,20 @@ def _fmt_sum_estimate(est: dict[str, Any], unit: str = "steps") -> str:
     )
 
 
+def _fmt_step_count(
+    value: int | float,
+    *,
+    raw: float,
+    exact_integer: bool,
+    rounded: bool,
+) -> str:
+    if exact_integer:
+        return f"{int(value):,}"
+    if rounded:
+        return f"{int(value):,} (rounded from {raw!r})"
+    return repr(value)
+
+
 def _fmt_vec_rounded(vec: list[float], spec: str = ".6f", unit: str = "m") -> str:
     rounded_parts = ", ".join(format(v, spec) for v in vec)
     exact_parts = ", ".join(repr(v) for v in vec)
@@ -823,9 +867,24 @@ def format_text_report(report: dict[str, Any]) -> str:
 
     # 2. Accounting
     lines.append("2. Step Accounting and Integrity Cross-Checks")
-    hold_label = f"{acc['hold_steps']:,}" if acc["hold_steps_exact_integer"] else repr(acc["hold_steps"])
-    gait_label = f"{acc['gait_steps']:,}" if acc["gait_steps_exact_integer"] else repr(acc["gait_steps"])
-    exp_label = f"{acc['expected_steps']:,}" if acc["expected_steps_exact_integer"] else repr(acc["expected_steps"])
+    hold_label = _fmt_step_count(
+        acc["hold_steps"],
+        raw=acc["hold_steps_raw"],
+        exact_integer=acc["hold_steps_exact_integer"],
+        rounded=acc["hold_steps_rounded"],
+    )
+    gait_label = _fmt_step_count(
+        acc["gait_steps"],
+        raw=acc["gait_steps_raw"],
+        exact_integer=acc["gait_steps_exact_integer"],
+        rounded=acc["gait_steps_rounded"],
+    )
+    exp_label = _fmt_step_count(
+        acc["expected_steps"],
+        raw=acc["expected_steps_raw"],
+        exact_integer=acc["expected_steps_exact_integer"],
+        rounded=acc["expected_steps_rounded"],
+    )
     lines.append(
         f"  hold_steps (settle_s / timestep_s): {hold_label} "
         f"({_fmt_pct_rounded(acc['hold_steps_pct_of_completed'])} of steps_completed)"

@@ -328,6 +328,59 @@ class SyntheticVariantsTest(unittest.TestCase):
         self.assertAlmostEqual(sat_est["raw_product"], 333.333, places=9)
         self.assertIn("unrounded float approximation", text)
 
+    def test_near_integer_settle_time_labeled_rounded_and_not_exact(self):
+        data = _load_recorded_dict()
+        data["settle_s"] = 0.50000000025
+        report = analyser.analyse_result(data, input_file="near_int_settle.json")
+        text = analyser.format_text_report(report)
+
+        acc = report["accounting"]
+        self.assertEqual(acc["hold_steps"], 1000)
+        self.assertEqual(acc["hold_steps_raw"], 0.50000000025 / 0.0005)
+        self.assertFalse(acc["hold_steps_exact_integer"])
+        self.assertTrue(acc["hold_steps_rounded"])
+
+        self.assertEqual(acc["gait_steps"], 16000)
+        self.assertEqual(acc["gait_steps_raw"], 16000.0)
+        self.assertTrue(acc["gait_steps_exact_integer"])
+        self.assertFalse(acc["gait_steps_rounded"])
+
+        self.assertEqual(acc["expected_steps"], 17000)
+        self.assertEqual(acc["expected_steps_raw"], (0.50000000025 / 0.0005) + 16000.0)
+        self.assertFalse(acc["expected_steps_exact_integer"])
+        self.assertTrue(acc["expected_steps_rounded"])
+        self.assertFalse(acc["expected_matches_requested"])
+        self.assertFalse(acc["expected_matches_completed"])
+        self.assertTrue(acc["completed_matches_requested"])
+
+        sat = report["derived_counts"]["actuator_saturation"]
+        self.assertEqual(sat["hold_steps_reference"], 1000)
+        self.assertFalse(sat["hold_steps_reference_exact_integer"])
+        self.assertTrue(sat["hold_steps_reference_rounded"])
+        self.assertTrue(sat["gait_steps_reference_exact_integer"])
+        self.assertFalse(sat["gait_steps_reference_rounded"])
+
+        self.assertIn(
+            "hold_steps (settle_s / timestep_s): 1,000 (rounded from 1000.0000005)",
+            text,
+        )
+        self.assertIn(
+            "gait_steps (cycles * cycle_s / timestep_s): 16,000 (",
+            text,
+        )
+        self.assertIn(
+            "expected_steps (hold + gait): 17,000 (rounded from 17000.0000005)",
+            text,
+        )
+        self.assertIn(
+            "phase_reference:   hold_steps=1,000 (rounded from 1000.0000005), gait_steps=16,000",
+            text,
+        )
+        self.assertIn(
+            "expected==requested=False, expected==completed=False, completed==requested=True",
+            text,
+        )
+
 
 class ValidationAndBoundariesTest(unittest.TestCase):
     def test_missing_required_field_fails_explicitly(self):
