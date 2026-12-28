@@ -829,6 +829,12 @@ def _fmt_vec_rounded(vec: list[float], spec: str = ".6f", unit: str = "m") -> st
     return f"[{rounded_parts}] {unit} (rounded from [{exact_parts}] {unit})"
 
 
+def _fmt_timeseries_sample(sample: dict[str, Any] | None) -> str:
+    if sample is None:
+        return "unavailable"
+    return f"step {sample['step']} at {sample['time_s']!r} s, height {sample['base_height_m']!r} m"
+
+
 def format_text_report(report: dict[str, Any]) -> str:
     """Format the structured analysis report as deterministic plain text."""
     meta = report["run_metadata"]
@@ -1078,15 +1084,29 @@ def format_text_report(report: dict[str, Any]) -> str:
         lines.extend(("", "6. Time-Series Observations (recorded steps)",
                       f"  Input: {observations['input_file']}",
                       f"  {observations['run_assumption']}"))
+        onset = observations["contact_onset"]
         for degrees in TILT_OBSERVATION_DEGREES:
-            step = observations[f"first_step_tilt_exceeds_{degrees}_deg"]
-            event = "never" if step is None else f"first at step {step}"
+            sample = onset["first_tilt_crossings"][str(degrees)]
+            event = "never" if sample is None else f"first at {_fmt_timeseries_sample(sample)}"
             lines.append(f"  Tilt exceeds {degrees} degrees: {event}")
         step = observations["first_step_no_foot_contact_after_gait_start"]
         event = "never" if step is None else f"first at step {step}"
         lines.append(f"  No foot contact after gait start: {event}")
         streak = observations["longest_actuator_saturation_streak_steps"]
         lines.append(f"  Longest actuator saturation streak: {streak} steps")
+        cycle = onset["first_gait_cycle"]
+        hold = onset["hold"]
+        lines.extend((
+            f"  Gait start: {_fmt_timeseries_sample(onset['gait_start'])}",
+            f"  First gait cycle: {cycle['steps_recorded']} of {cycle['steps_expected']} steps recorded",
+            f"  First gait cycle recorded min/max height (m): "
+            f"{cycle['min_base_height_m']!r} / {cycle['max_base_height_m']!r}",
+            f"  First gait cycle end: {_fmt_timeseries_sample(cycle['end'])}",
+            f"  Last foot contact: {_fmt_timeseries_sample(onset['last_foot_contact'])}",
+            f"  Recorded gait steps with foot contact: {onset['gait_steps_with_foot_contact']}",
+            f"  Hold height change (last minus first recorded sample, m): {hold['height_change_m']!r}",
+            f"  Height change over the final hold step (m): {hold['last_step_height_change_m']!r}",
+        ))
 
     return "\n".join(lines) + "\n"
 
@@ -1110,10 +1130,15 @@ def analyse_result_file(path: Path | str) -> dict[str, Any]:
     return analyse_result(data, input_file=str(file_path))
 
 
-def analyse_timeseries(path: Path, gait_start_step: int) -> dict[str, Any]:
+def analyse_timeseries(path: Path, gait_start_step: int, steps_per_cycle: int) -> dict[str, Any]:
     """Summarize events in one runner JSONL file in step order."""
-    first_tilt_steps: dict[int, int] = {}
+    first_tilt_crossings: dict[str, dict[str, Any]] = {}
     first_no_contact = None
+    gait_start = cycle_end = last_foot_contact = None
+    first_hold = penultimate_hold = last_hold = None
+    cycle_heights: list[float] = []
+    cycle_end_step = gait_start_step + steps_per_cycle - 1
+    gait_contact_steps = 0
     previous_step = -1
     streak = longest_streak = 0
     with path.open(encoding="utf-8") as rows:
@@ -1126,11 +1151,17 @@ def analyse_timeseries(path: Path, gait_start_step: int) -> dict[str, Any]:
             if not isinstance(record, dict):
                 raise ValueError(f"{location}: Expected a JSON object")
             step = record.get("step")
+            time_s = record.get("time_s")
+            height = record.get("base_height_m")
             tilt = record.get("tilt_deg")
             contacts = record.get("foot_contact")
             saturated = record.get("actuator_saturated")
             if not _is_int(step) or step <= previous_step:
                 raise ValueError(f"{location}: 'step' must be a non-negative, strictly increasing integer")
+            if not _is_finite_number(time_s):
+                raise ValueError(f"{location}: 'time_s' must be a finite number")
+            if not _is_finite_number(height):
+                raise ValueError(f"{location}: 'base_height_m' must be a finite number")
             if not _is_finite_number(tilt):
                 raise ValueError(f"{location}: 'tilt_deg' must be a finite number")
             if not isinstance(contacts, dict) or not all(_is_bool(contacts.get(leg)) for leg in LEGS):
@@ -1138,11 +1169,28 @@ def analyse_timeseries(path: Path, gait_start_step: int) -> dict[str, Any]:
             if not _is_bool(saturated):
                 raise ValueError(f"{location}: 'actuator_saturated' must be a boolean")
 
+            sample = {"step": step, "time_s": time_s, "base_height_m": height}
             for degrees in TILT_OBSERVATION_DEGREES:
                 if tilt > degrees:
-                    first_tilt_steps.setdefault(degrees, step)
-            if first_no_contact is None and step >= gait_start_step and not any(contacts[leg] for leg in LEGS):
-                first_no_contact = step
+                    first_tilt_crossings.setdefault(str(degrees), sample)
+            touching = any(contacts[leg] for leg in LEGS)
+            if touching:
+                last_foot_contact = sample
+            if step < gait_start_step:
+                if first_hold is None:
+                    first_hold = sample
+                penultimate_hold, last_hold = last_hold, sample
+            else:
+                if touching:
+                    gait_contact_steps += 1
+                elif first_no_contact is None:
+                    first_no_contact = step
+                if step == gait_start_step:
+                    gait_start = sample
+                if step <= cycle_end_step:
+                    cycle_heights.append(height)
+                    if step == cycle_end_step:
+                        cycle_end = sample
             if step != previous_step + 1 or not saturated:
                 streak = 0
             if saturated:
@@ -1150,13 +1198,43 @@ def analyse_timeseries(path: Path, gait_start_step: int) -> dict[str, Any]:
                 longest_streak = max(longest_streak, streak)
             previous_step = step
 
+    hold_height_change = None
+    final_hold_step_change = None
+    if penultimate_hold is not None:
+        hold_height_change = last_hold["base_height_m"] - first_hold["base_height_m"]
+        if (penultimate_hold["step"], last_hold["step"]) == (gait_start_step - 2, gait_start_step - 1):
+            final_hold_step_change = last_hold["base_height_m"] - penultimate_hold["base_height_m"]
+
     return {
         "input_file": str(path),
         "run_assumption": "The summary and time series are assumed to be from the same run, as recorded by the caller.",
-        **{f"first_step_tilt_exceeds_{degrees}_deg": first_tilt_steps.get(degrees)
+        **{f"first_step_tilt_exceeds_{degrees}_deg": first_tilt_crossings.get(str(degrees), {}).get("step")
            for degrees in TILT_OBSERVATION_DEGREES},
         "first_step_no_foot_contact_after_gait_start": first_no_contact,
         "longest_actuator_saturation_streak_steps": longest_streak,
+        "contact_onset": {
+            "gait_start": gait_start,
+            "first_tilt_crossings": {
+                str(degrees): first_tilt_crossings.get(str(degrees))
+                for degrees in TILT_OBSERVATION_DEGREES
+            },
+            "first_gait_cycle": {
+                "steps_expected": steps_per_cycle,
+                "steps_recorded": len(cycle_heights),
+                "min_base_height_m": min(cycle_heights, default=None),
+                "max_base_height_m": max(cycle_heights, default=None),
+                "end": cycle_end,
+            },
+            "last_foot_contact": last_foot_contact,
+            "gait_steps_with_foot_contact": gait_contact_steps,
+            "hold": {
+                "height_change_m": hold_height_change,
+                "last_step_height_change_m": final_hold_step_change,
+                "height_decreasing_at_end": (
+                    final_hold_step_change < 0 if final_hold_step_change is not None else None
+                ),
+            },
+        },
     }
 
 
@@ -1194,7 +1272,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.timeseries is not None:
             # Match the runner's first gait-controlled step, including rounding.
             gait_start_step = round(report["accounting"]["hold_steps_raw"])
-            report["timeseries_observations"] = analyse_timeseries(args.timeseries, gait_start_step)
+            metadata = report["run_metadata"]
+            steps_per_cycle = round(metadata["cycle_s"] / metadata["timestep_s"])
+            report["timeseries_observations"] = analyse_timeseries(
+                args.timeseries, gait_start_step, steps_per_cycle
+            )
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
