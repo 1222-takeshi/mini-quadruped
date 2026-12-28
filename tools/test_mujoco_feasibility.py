@@ -182,6 +182,9 @@ class _FakeArray:
     def __mul__(self, other):
         return self._binop(other, lambda a, b: a * b)
 
+    def __matmul__(self, other):
+        return _FakeArray([sum(v * c for v, c in zip(self, col)) for col in zip(*other)])
+
     def __lt__(self, other):
         return self._binop(other, lambda a, b: a < b)
 
@@ -234,6 +237,9 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
       - quat: [w, x, y, z]
       - q_joints: list of 8 joint angles (rad)
       - contacts: list of (geom_name_1, geom_name_2)
+      - geom_z: world Z coordinates by geom name (m)
+      - contact_wrenches: 6D force/torque by contact index
+      - contact_frames: flattened contact frame matrices by contact index
       - forces: list of 8 actuator forces (N m)
       - nan_qpos: bool (if True, injects float('nan') into qpos[2])
     """
@@ -333,12 +339,21 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
         q_joints = list(entry.get("q_joints", list(data.ctrl)))
         data.qpos = _FakeArray(pos + quat + q_joints)
         data.actuator_force = _FakeArray(list(entry.get("forces", [0.0] * 8)))
+        geom_z = entry.get("geom_z", {})
+        data.geom_xpos = _FakeArray([[0.0, 0.0, geom_z.get(name, 0.0)] for name in geom_ids])
+        frames = entry.get("contact_frames", {})
+        identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
         contacts = [
-            types.SimpleNamespace(geom1=geom_ids[a], geom2=geom_ids[b])
-            for a, b in entry.get("contacts", [])
+            types.SimpleNamespace(geom1=geom_ids[a], geom2=geom_ids[b],
+                                  frame=_FakeArray(frames.get(i, identity)))
+            for i, (a, b) in enumerate(entry.get("contacts", []))
         ]
         data.contact = contacts
         data.ncon = len(contacts)
+
+    def mj_contactForce(_model, data, contact_id, wrench):
+        entry = step_script[min(data._step_idx - 1, len(step_script) - 1)]
+        wrench[:] = entry.get("contact_wrenches", {}).get(contact_id, [0.0] * 6)
 
     def mju_quat2Mat(rot, quat):
         w, x, y, z = [float(v) for v in quat]
@@ -354,6 +369,7 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
     mod.mj_forward = mj_forward
     mod.mj_resetData = mj_resetData
     mod.mj_step = mj_step
+    mod.mj_contactForce = mj_contactForce
     mod.mju_quat2Mat = mju_quat2Mat
     return mod
 
@@ -633,6 +649,9 @@ class TimeseriesOutputTest(unittest.TestCase):
                 "tilt_deg",
                 "foot_contact",
                 "actuator_saturated",
+                "foot_clearance_m",
+                "foot_contact_force_n",
+                "non_foot_floor_contact",
             ]
             expected_tilts = [0.0, 10.0, 45.0, 90.0, 135.0, 180.0]
             expected_heights = [0.095, 0.094, 0.088, 0.070, 0.055, 0.050]
@@ -684,6 +703,42 @@ class TimeseriesOutputTest(unittest.TestCase):
             self.assertAlmostEqual(
                 sat_frac, result["fraction_steps_with_saturated_actuator"], places=12
             )
+
+    def test_clearance_and_floor_forces_are_independent_per_step(self):
+        script = [
+            {
+                "geom_z": {"floor": 0.125, "FL_foot": 0.140625, "FR_foot": 0.125,
+                           "RL_foot": 0.109375, "RR_foot": 0.15625},
+                "contacts": [("floor", "FL_foot"), ("FL_foot", "floor"),
+                             ("FR_foot", "chassis")],
+                "contact_wrenches": {0: [3, 4, 0, 30, 40, 0], 1: [2, 0, 4, 0, 0, 0],
+                                     2: [100, 0, 0, 0, 0, 0]},
+                "contact_frames": {1: [-1, 0, 0, 0, 0, 1, 0, 1, 0]},
+            },
+            {
+                "contacts": [("chassis", "floor"), ("floor", "RR_foot")],
+                "contact_wrenches": {0: [100, 0, 0, 0, 0, 0], 1: [0, 3, 4, 0, 0, 0]},
+            },
+            {},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            ts_path = tmp / "steps.jsonl"
+            code, _ = _run_stubbed(["--timeseries", str(ts_path)], script, tmp / "result.json",
+                                   settle_s=0.0, cycle_s=0.003)
+            self.assertEqual(code, 0)
+            first, second, third = [json.loads(line) for line in ts_path.read_text().splitlines()]
+
+        self.assertEqual(first["foot_clearance_m"],
+                         {"FL": 0.015625, "FR": 0.0, "RL": -0.015625, "RR": 0.03125})
+        self.assertFalse(first["foot_contact"]["RL"])
+        self.assertEqual(first["foot_contact_force_n"],
+                         {"FL": 5.0, "FR": 0.0, "RL": 0.0, "RR": 0.0})
+        self.assertEqual(second["foot_contact_force_n"],
+                         {"FL": 0.0, "FR": 0.0, "RL": 0.0, "RR": 5.0})
+        self.assertEqual(third["foot_contact_force_n"], dict.fromkeys(runner.LEGS, 0.0))
+        for record, expected in zip((first, second, third), (False, True, False)):
+            self.assertIs(record["non_foot_floor_contact"], expected)
 
     def test_load_failure_does_not_create_timeseries_file(self):
         with tempfile.TemporaryDirectory() as tmpdir:
