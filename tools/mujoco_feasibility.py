@@ -13,7 +13,6 @@ no claim that the gait works.
 """
 
 import argparse
-import contextlib
 import json
 import math
 from pathlib import Path
@@ -103,8 +102,29 @@ def build_timeseries_record(step, time_s, base_height_m, tilt_deg, touching,
     }
 
 
+def _same_output_path(path_a, path_b):
+    path_a = Path(path_a)
+    path_b = Path(path_b)
+    try:
+        if path_a.samefile(path_b):
+            return True
+    except OSError:
+        pass
+    try:
+        return path_a.resolve() == path_b.resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
 def main(argv=None):
     args = parse_args(argv)
+    if args.timeseries is not None and _same_output_path(args.timeseries, RESULT):
+        print(
+            f"error: --timeseries path {args.timeseries} must not refer to the "
+            f"same file as summary output {RESULT}",
+            file=sys.stderr,
+        )
+        return 2
     import numpy as np
     import mujoco
 
@@ -169,50 +189,69 @@ def main(argv=None):
     nan_seen = False
     error = None
     done = 0
-    with contextlib.ExitStack() as stack:
-        ts_file = None
-        if args.timeseries is not None:
-            args.timeseries.parent.mkdir(parents=True, exist_ok=True)
-            ts_file = stack.enter_context(args.timeseries.open("w", encoding="utf-8"))
+    ts_file = None
+    ts_error = None
+    if args.timeseries is not None:
         try:
-            for s in range(steps):
-                t = s * model.opt.timestep
-                data.ctrl[:] = ctrl_at(max(0.0, t - SETTLE_S)) if s >= settle_steps \
-                    else targets[0]
-                mujoco.mj_step(model, data)
-                done += 1
-                if not np.isfinite(data.qpos).all():
-                    nan_seen = True
-                    break
-                if s == settle_steps:
-                    start = data.qpos[:3].copy()
-                touching = set()
-                for c in data.contact[:data.ncon]:
-                    pair = {c.geom1, c.geom2}
-                    if floor in pair:
-                        other = (pair - {floor}).pop()
-                        if other in foot_geom:
-                            touching.add(foot_geom.index(other))
-                        else:
-                            non_foot_contact_points += 1
-                foot_counts.append(len(touching))
-                for k in touching:
-                    per_foot_steps[k] += 1
-                max_err = max(max_err, float(np.abs(data.ctrl - data.qpos[jadr]).max()))
-                saturated = bool((np.abs(data.actuator_force) >= force_limit - 1e-9).any())
-                sat += int(saturated)
-                if ts_file is not None:
-                    record = build_timeseries_record(
-                        step=s,
-                        time_s=data.time,
-                        base_height_m=data.qpos[2],
-                        tilt_deg=quat_tilt_deg(mujoco, np, data.qpos[3:7]),
-                        touching=touching,
-                        actuator_saturated=saturated,
-                    )
+            args.timeseries.parent.mkdir(parents=True, exist_ok=True)
+            ts_file = args.timeseries.open("w", encoding="utf-8")
+        except OSError as exc:
+            ts_error = exc
+    try:
+        for s in range(steps):
+            t = s * model.opt.timestep
+            data.ctrl[:] = ctrl_at(max(0.0, t - SETTLE_S)) if s >= settle_steps \
+                else targets[0]
+            mujoco.mj_step(model, data)
+            done += 1
+            if not np.isfinite(data.qpos).all():
+                nan_seen = True
+                break
+            if s == settle_steps:
+                start = data.qpos[:3].copy()
+            touching = set()
+            for c in data.contact[:data.ncon]:
+                pair = {c.geom1, c.geom2}
+                if floor in pair:
+                    other = (pair - {floor}).pop()
+                    if other in foot_geom:
+                        touching.add(foot_geom.index(other))
+                    else:
+                        non_foot_contact_points += 1
+            foot_counts.append(len(touching))
+            for k in touching:
+                per_foot_steps[k] += 1
+            max_err = max(max_err, float(np.abs(data.ctrl - data.qpos[jadr]).max()))
+            saturated = bool((np.abs(data.actuator_force) >= force_limit - 1e-9).any())
+            sat += int(saturated)
+            if ts_file is not None:
+                record = build_timeseries_record(
+                    step=s,
+                    time_s=data.time,
+                    base_height_m=data.qpos[2],
+                    tilt_deg=quat_tilt_deg(mujoco, np, data.qpos[3:7]),
+                    touching=touching,
+                    actuator_saturated=saturated,
+                )
+                try:
                     ts_file.write(json.dumps(record) + "\n")
-        except Exception as exc:
-            error = repr(exc)
+                except OSError as exc:
+                    ts_error = exc
+                    try:
+                        ts_file.close()
+                    except OSError:
+                        pass
+                    ts_file = None
+    except Exception as exc:
+        error = repr(exc)
+    finally:
+        if ts_file is not None:
+            try:
+                ts_file.close()
+            except OSError as exc:
+                if ts_error is None:
+                    ts_error = exc
+            ts_file = None
 
     res_steps = len(foot_counts)
     counts = np.array(foot_counts) if foot_counts else np.zeros(1)
@@ -236,6 +275,12 @@ def main(argv=None):
     )
     RESULT.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
+    if ts_error is not None:
+        print(
+            f"error: failed to write timeseries {args.timeseries}: {ts_error}",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

@@ -630,6 +630,190 @@ class TimeseriesOutputTest(unittest.TestCase):
             self.assertEqual(len(lines), 2)
             self.assertEqual([json.loads(line)["step"] for line in lines], [0, 1])
 
+    def test_same_path_as_summary_rejected_before_opening_files(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_path = tmp / "result.json"
+            sentinel = '{"sentinel": true}\n'
+            res_path.write_text(sentinel, encoding="utf-8")
+            link_to_existing = tmp / "alias.json"
+            link_to_existing.symlink_to(res_path)
+
+            for ts_arg in (res_path, link_to_existing):
+                out_buf = io.StringIO()
+                err_buf = io.StringIO()
+                with mock.patch.object(runner, "RESULT", res_path), \
+                        mock.patch.object(
+                            runner,
+                            "host_trajectory",
+                            side_effect=AssertionError("should reject before running"),
+                        ), \
+                        contextlib.redirect_stdout(out_buf), \
+                        contextlib.redirect_stderr(err_buf):
+                    code = runner.main(["--timeseries", str(ts_arg)])
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out_buf.getvalue(), "")
+                self.assertIn("--timeseries", err_buf.getvalue())
+                self.assertEqual(res_path.read_text(encoding="utf-8"), sentinel)
+
+            # Non-existent summary target reached via '..' or dangling symlink.
+            missing_res = tmp / "missing_result.json"
+            dotdot_alias = tmp / "nonexistent_sub" / ".." / "missing_result.json"
+            dangling_link = tmp / "dangling.json"
+            dangling_link.symlink_to(missing_res)
+
+            for ts_arg in (dotdot_alias, dangling_link):
+                out_buf = io.StringIO()
+                err_buf = io.StringIO()
+                with mock.patch.object(runner, "RESULT", missing_res), \
+                        mock.patch.object(
+                            runner,
+                            "host_trajectory",
+                            side_effect=AssertionError("should reject before running"),
+                        ), \
+                        contextlib.redirect_stdout(out_buf), \
+                        contextlib.redirect_stderr(err_buf):
+                    code = runner.main(["--timeseries", str(ts_arg)])
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out_buf.getvalue(), "")
+                self.assertIn("--timeseries", err_buf.getvalue())
+                self.assertFalse(missing_res.exists())
+                self.assertFalse((tmp / "nonexistent_sub").exists())
+
+    def test_timeseries_write_failure_completes_simulation_and_writes_summary(self):
+        class FailingWriter:
+            def __init__(self):
+                self.write_calls = 0
+                self.closed = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                self.close()
+
+            def write(self, _text):
+                self.write_calls += 1
+                if self.write_calls >= 3:
+                    raise OSError("disk full")
+                return len(_text)
+
+            def close(self):
+                self.closed = True
+                raise OSError("flush failed on close")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_baseline = tmp / "baseline.json"
+            res_path = tmp / "result.json"
+            ts_path = tmp / "failing.jsonl"
+
+            base_code, _ = _run_stubbed([], SAMPLE_SCRIPT, res_baseline)
+            self.assertEqual(base_code, 0)
+
+            writer = FailingWriter()
+            real_open = Path.open
+
+            def patched_open(path_self, *args, **kwargs):
+                if path_self == ts_path:
+                    return writer
+                return real_open(path_self, *args, **kwargs)
+
+            err_buf = io.StringIO()
+            with mock.patch.object(Path, "open", patched_open), \
+                    contextlib.redirect_stderr(err_buf):
+                code, _ = _run_stubbed(
+                    ["--timeseries", str(ts_path)], SAMPLE_SCRIPT, res_path
+                )
+
+            self.assertNotEqual(code, 0)
+            self.assertIn("disk full", err_buf.getvalue())
+            self.assertTrue(res_path.is_file())
+            self.assertEqual(res_path.read_bytes(), res_baseline.read_bytes())
+            result = json.loads(res_path.read_text(encoding="utf-8"))
+            self.assertEqual(result["steps_completed"], len(SAMPLE_SCRIPT))
+            self.assertIsNone(result["step_error"])
+            self.assertEqual(writer.write_calls, 3)
+            self.assertTrue(writer.closed)
+
+    def test_timeseries_close_failure_preserves_summary_and_exits_nonzero(self):
+        class FailingCloseWriter:
+            def __init__(self):
+                self.write_calls = 0
+                self.closed = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                self.close()
+
+            def write(self, text):
+                self.write_calls += 1
+                return len(text)
+
+            def close(self):
+                self.closed = True
+                raise OSError("close flush failed")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            res_path = tmp / "result.json"
+            ts_path = tmp / "close_fail.jsonl"
+
+            writer = FailingCloseWriter()
+            real_open = Path.open
+
+            def patched_open(path_self, *args, **kwargs):
+                if path_self == ts_path:
+                    return writer
+                return real_open(path_self, *args, **kwargs)
+
+            err_buf = io.StringIO()
+            with mock.patch.object(Path, "open", patched_open), \
+                    contextlib.redirect_stderr(err_buf):
+                code, _ = _run_stubbed(
+                    ["--timeseries", str(ts_path)], SAMPLE_SCRIPT, res_path
+                )
+
+            self.assertNotEqual(code, 0)
+            self.assertIn("close flush failed", err_buf.getvalue())
+            self.assertTrue(res_path.is_file())
+            result = json.loads(res_path.read_text(encoding="utf-8"))
+            self.assertEqual(result["steps_completed"], len(SAMPLE_SCRIPT))
+            self.assertIsNone(result["step_error"])
+            self.assertEqual(writer.write_calls, len(SAMPLE_SCRIPT))
+            self.assertTrue(writer.closed)
+
+    @unittest.skipUnless(Path("/dev/full").exists(), "/dev/full not available")
+    def test_timeseries_dev_full_completes_simulation_and_writes_summary(self):
+        cases = [
+            # Short run: writes buffer in memory and fail on close().
+            ("close_flush", 0.002, 0.004, len(SAMPLE_SCRIPT)),
+            # Longer run (>8 KiB): write() fails mid-run and close() also fails.
+            ("mid_run_write", 0.002, 0.118, 120),
+        ]
+        for label, settle_s, cycle_s, expected_steps in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmpdir:
+                res_path = Path(tmpdir) / "result.json"
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    code, _ = _run_stubbed(
+                        ["--timeseries", "/dev/full"],
+                        SAMPLE_SCRIPT,
+                        res_path,
+                        settle_s=settle_s,
+                        cycle_s=cycle_s,
+                        cycles=1,
+                        timestep_s=0.001,
+                    )
+                self.assertNotEqual(code, 0)
+                self.assertIn("/dev/full", err_buf.getvalue())
+                self.assertTrue(res_path.is_file())
+                result = json.loads(res_path.read_text(encoding="utf-8"))
+                self.assertEqual(result["steps_completed"], expected_steps)
+                self.assertIsNone(result["step_error"])
+
     @unittest.skipIf(_real_mujoco is None or _real_numpy is None,
                      "mujoco and numpy packages not installed")
     def test_short_real_mujoco_run_writes_valid_timeseries(self):
