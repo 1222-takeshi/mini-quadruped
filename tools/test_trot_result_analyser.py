@@ -382,6 +382,73 @@ class SyntheticVariantsTest(unittest.TestCase):
         )
 
 
+class TimeseriesTest(unittest.TestCase):
+    def run_analyser(self, samples, output_format="text"):
+        summary = _load_recorded_dict()
+        summary["settle_s"] = 0.00075  # 1.5 timesteps rounds to two hold steps.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            summary_path = Path(tmpdir) / "summary.json"
+            summary_path.write_text(json.dumps(summary), encoding="utf-8")
+            timeseries_path = Path(tmpdir) / "steps.jsonl"
+            records = (
+                {
+                    "step": step,
+                    "time_s": (step + 1) * summary["timestep_s"],
+                    "base_height_m": 0.09,
+                    "tilt_deg": tilt,
+                    "foot_contact": {leg: leg == contact for leg in analyser.LEGS},
+                    "actuator_saturated": saturated,
+                }
+                for step, tilt, contact, saturated in samples
+            )
+            timeseries_path.write_text(
+                "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
+            )
+            return subprocess.run(
+                [sys.executable, str(TOOL_PATH), str(summary_path), "--timeseries",
+                 str(timeseries_path), "--format", output_format],
+                capture_output=True, text=True,
+            )
+
+    def test_first_events_and_longest_saturation_streak(self):
+        proc = self.run_analyser([
+            (0, 45, None, True),
+            (1, 46, None, False),
+            (2, 90, None, True),
+            (3, 91, "RR", True),
+            (4, 95, None, True),
+            (6, 95, None, True),  # A missing step breaks the streak.
+        ], "json")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        observations = json.loads(proc.stdout)["timeseries_observations"]
+        self.assertEqual(observations["first_step_tilt_exceeds_45_deg"], 1)
+        self.assertEqual(observations["first_step_tilt_exceeds_90_deg"], 3)
+        self.assertEqual(observations["first_step_no_foot_contact_after_gait_start"], 2)
+        self.assertEqual(observations["longest_actuator_saturation_streak_steps"], 3)
+        self.assertIn("assumed to be from the same run, as recorded by the caller",
+                      observations["run_assumption"])
+
+    def test_absent_events_and_no_saturation(self):
+        proc = self.run_analyser([
+            (0, 45, None, False),
+            (1, 30, None, False),
+            (2, 45, "FR", False),
+        ])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("Tilt exceeds 45 degrees: never", proc.stdout)
+        self.assertIn("Tilt exceeds 90 degrees: never", proc.stdout)
+        self.assertIn("No foot contact after gait start: never", proc.stdout)
+        self.assertIn("Longest actuator saturation streak: 0 steps", proc.stdout)
+        self.assertIn("assumed to be from the same run, as recorded by the caller", proc.stdout)
+        self.assertIsNone(re.search(r"\b(?:PASS|PASSED|FAIL|FAILED)\b", proc.stdout))
+
+    def test_rejects_restarted_step_indices(self):
+        proc = self.run_analyser([(0, 45, None, True), (0, 46, None, True)])
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("steps.jsonl:2", proc.stderr)
+        self.assertIn("increasing", proc.stderr)
+
+
 class ValidationAndBoundariesTest(unittest.TestCase):
     def test_missing_required_field_fails_explicitly(self):
         data = _load_recorded_dict()
