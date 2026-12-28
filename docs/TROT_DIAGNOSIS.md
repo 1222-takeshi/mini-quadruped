@@ -588,3 +588,41 @@ overall fraction (0.657 of steps). In the gait phase the model falls over
 (final tilt about 180°) with the actuators saturated for nearly all of it.
 This section records the geometry fix and the figures above, and makes no claim
 about the cause of the fall or about walking.
+
+## 9. Initial Base Height From the Row-0 Foot Plane
+
+The runner now evaluates the four sphere bottoms at the trajectory's row-0
+joint angles. It translates the base vertically by the difference between the
+floor and the lowest sphere bottom. The target gap is zero. The summary field
+`initial_height_offset_m` records the translation from the MJCF's default base
+height.
+
+MuJoCo 4.2.0 completed all 17,000 steps with the default configuration and
+`--timeseries`. The [summary](../simulation/spawn_height_fix/default.json) and
+[time series](../simulation/spawn_height_fix/default.jsonl) are from that run.
+The applied offset was **+0.588354 mm**, giving a base spawn height of
+95.588354 mm. At spawn, FL and RR were flush with the floor to floating-point
+precision (the computed gap was about −4 × 10⁻¹⁸ m). FR and RL were each
+0.485590 mm above the floor. No foot started with measurable penetration.
+
+Non-foot floor contact first appeared at step 38 and occurred on **354 of
+1,000 hold steps**, including the last hold step. `FL_lower/geom#4` appeared on
+239 steps and `RR_lower/geom#13` on 128 steps, with both present on 13 steps.
+These were the only non-foot geoms recorded in contact during the hold.
+
+| Foot | Hold contact fraction (steps 0–999) | Gait contact fraction (steps 1000–16999) |
+|---|---:|---:|
+| FL | 0.263 | 0.004250 |
+| FR | 0.327 | 0.022250 |
+| RL | 0.199 | 0.002375 |
+| RR | 0.350 | 0.002375 |
+
+The sum of the four recorded foot-force magnitudes averaged **2.743 N** over
+the hold, or **88.1%** of the model's 3.112 N weight. Over steps 900–999, the
+same window used in section 8, it averaged 3.011 N (96.8% of weight). The
+logged force magnitudes include tangential forces, so these ratios are
+estimates of the feet's share of weight support.
+
+Tilt first exceeded 45° at step **1773** (0.8870 s) and 90° at step **1930**
+(0.9655 s). Steps are zero-based and times are post-step. The model tipped
+past horizontal during gait and ended at **93.83°** from upright.
