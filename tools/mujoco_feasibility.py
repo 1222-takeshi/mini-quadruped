@@ -145,7 +145,8 @@ def quat_tilt_deg(mujoco_mod, np_mod, quat):
 
 
 def build_timeseries_record(step, time_s, base_height_m, tilt_deg, touching,
-                            actuator_saturated):
+                            actuator_saturated, foot_clearance_m, foot_contact_force_n,
+                            non_foot_floor_contact):
     return {
         "step": int(step),
         "time_s": float(time_s),
@@ -153,6 +154,9 @@ def build_timeseries_record(step, time_s, base_height_m, tilt_deg, touching,
         "tilt_deg": float(tilt_deg),
         "foot_contact": {leg: (k in touching) for k, leg in enumerate(LEGS)},
         "actuator_saturated": bool(actuator_saturated),
+        "foot_clearance_m": dict(zip(LEGS, foot_clearance_m)),
+        "foot_contact_force_n": dict(zip(LEGS, foot_contact_force_n)),
+        "non_foot_floor_contact": non_foot_floor_contact,
     }
 
 
@@ -265,6 +269,8 @@ def main(argv=None):
             ts_file = args.timeseries.open("w", encoding="utf-8")
         except OSError as exc:
             ts_error = exc
+    if ts_file is not None:
+        contact_wrench = np.zeros(6)
     try:
         for s in range(steps):
             t = s * model.opt.timestep
@@ -293,14 +299,27 @@ def main(argv=None):
             if s == settle_steps:
                 start = data.qpos[:3].copy()
             touching = set()
-            for c in data.contact[:data.ncon]:
+            step_non_foot_contacts = 0
+            if ts_file is not None:
+                foot_forces = np.zeros((len(LEGS), 3))
+            for contact_id, c in enumerate(data.contact[:data.ncon]):
                 pair = {c.geom1, c.geom2}
                 if floor in pair:
                     other = (pair - {floor}).pop()
                     if other in foot_geom:
-                        touching.add(foot_geom.index(other))
+                        k = foot_geom.index(other)
+                        touching.add(k)
+                        if ts_file is not None:
+                            mujoco.mj_contactForce(model, data, contact_id, contact_wrench)
+                            # Rotate the linear force into world axes and orient it onto the foot.
+                            force = contact_wrench[:3] @ c.frame.reshape(3, 3)
+                            if c.geom1 == floor:
+                                foot_forces[k] += force
+                            else:
+                                foot_forces[k] -= force
                     else:
-                        non_foot_contact_points += 1
+                        step_non_foot_contacts += 1
+            non_foot_contact_points += step_non_foot_contacts
             foot_counts.append(len(touching))
             for k in touching:
                 per_foot_steps[k] += 1
@@ -310,6 +329,8 @@ def main(argv=None):
             )
             sat += int(saturated)
             if ts_file is not None:
+                # Geom positions and contacts both come from the collision stage of mj_step.
+                floor_z = data.geom_xpos[floor, 2]
                 record = build_timeseries_record(
                     step=s,
                     time_s=data.time,
@@ -317,6 +338,9 @@ def main(argv=None):
                     tilt_deg=quat_tilt_deg(mujoco, np, data.qpos[3:7]),
                     touching=touching,
                     actuator_saturated=saturated,
+                    foot_clearance_m=[float(data.geom_xpos[g, 2] - floor_z) for g in foot_geom],
+                    foot_contact_force_n=[math.hypot(*force) for force in foot_forces],
+                    non_foot_floor_contact=step_non_foot_contacts > 0,
                 )
                 try:
                     ts_file.write(json.dumps(record) + "\n")

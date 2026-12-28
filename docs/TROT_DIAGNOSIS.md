@@ -334,8 +334,7 @@ simulation, does not merge across runs, and emits no pass/fail verdict.
 > [test_mujoco_feasibility.py](../tools/test_mujoco_feasibility.py)). Default
 > behaviour without the flag and the format of
 > [mujoco_feasibility_result.json](../simulation/mujoco_feasibility_result.json)
-> are unchanged. No pass/fail criteria are defined, and no new simulation run
-> is committed here.
+> are unchanged. No pass/fail criteria are defined.
 
 To separate cause from after-effect in an instrumented simulation run, the
 runner can now emit a per-step JSONL time-series file alongside the summary JSON
@@ -360,6 +359,9 @@ completed finite simulation step (JSONL) to `PATH` while keeping stdout and
 | `tilt_deg` | number | post-step angle between the base +Z axis and world +Z axis in degrees (`0` upright, `180` inverted) |
 | `foot_contact` | object | per-leg floor-contact booleans (`FL`, `FR`, `RL`, `RR`), `true` when that foot geom is in contact with `floor` on that step |
 | `actuator_saturated` | boolean | `true` if any actuator satisfies `abs(actuator_force) >= force_limit - 1e-9` on that step |
+| `foot_clearance_m` | object | per-leg foot geom centre Z minus floor plane Z, in metres. Negative values mean the centre is below the plane |
+| `foot_contact_force_n` | object | per-leg magnitude of the net linear force from foot-floor contacts, in newtons. Zero when there is no foot-floor contact or the solver applies zero net force |
+| `non_foot_floor_contact` | boolean | `true` when any non-foot geom contacts the floor on that step |
 
 Notes on runtime behaviour:
 
@@ -372,13 +374,15 @@ Notes on runtime behaviour:
 - **Full-rate recording:** Every finite simulation step is emitted without
   decimation, matching `timestep_s = 0.0005 s` so brief foot-contact events are
   not skipped.
+- **Sample timing:** Clearance uses the geom positions evaluated for collision
+  detection on the same step as the contact flags and forces. In this model
+  those positions are evaluated before integration. `time_s`, `base_height_m`,
+  and `tilt_deg` are still sampled after integration.
+  [MuJoCo simulation pipeline](https://mujoco.readthedocs.io/en/3.8.0/computation/#simulation-pipeline)
 
 ### Potential further per-step signals (not yet emitted)
 
-The implemented JSONL fields above capture step timing, base height, base tilt,
-per-leg floor contact, and per-step actuator saturation. If finer attribution
-is needed later, additional per-step fields from the full design table below
-could be added in a future extension:
+The following signals could support finer attribution in a future extension.
 
 | Signal group | Per-step fields | Diagnostic separation enabled |
 |---|---|---|
@@ -386,7 +390,7 @@ could be added in a future extension:
 | **Base state** | Full base position `(x, y, z)` (m), orientation (quaternion plus roll, pitch, yaw), linear velocity `(vx, vy, vz)` (m/s), angular velocity `(wx, wy, wz)` (rad/s) | Identifies the tipping axis (roll, pitch, or diagonal) and translational drift alongside the implemented `base_height_m` and `tilt_deg`. |
 | **Joints & limits** (all 8 joints, named by leg and hip/knee) | Commanded angle `q_cmd` (rad), measured angle `q` (rad), joint velocity `qd` (rad/s), tracking error `q_cmd - q` (rad), signed exceedance outside `[q_min, q_max]` (rad), joint-limit constraint force | Quantifies `targets_outside_joint_range`, identifies affected joints, and separates pre-fall joint-stop impact or tracking lag from post-fall floor obstruction. |
 | **Actuators** (all 8 actuators) | Applied force/torque `actuator_force` (N m), per-actuator force-limit saturation boolean | Identifies which specific joint(s) saturate first, complementing the implemented any-actuator `actuator_saturated` boolean. |
-| **Contacts** (4 feet + non-foot bodies) | Foot vertical height/gap relative to floor `z_foot` (m), foot ground-reaction normal force (N) and tangential force (N), `non_foot_floor_contact_count`, and identifier of non-foot body/geom contacting the floor | Separates hold-phase bouncing/chatter or micro-clearance from gait-onset slip/liftoff and identifies the exact step of first non-foot body touchdown alongside the implemented `foot_contact` booleans. |
+| **Contacts** (4 feet + non-foot bodies) | Separate normal and tangential foot forces (N), per-step non-foot contact count and geom IDs | Shows the direction of foot loading and which non-foot geoms touch down. |
 
 ### Offline time-series observations (Implemented)
 
@@ -451,3 +455,32 @@ for run in simulation/clamp_study/default simulation/duty_study/duty_0.65; do
     python3 tools/trot_result_analyser.py "$run.json" --timeseries "$run.jsonl"
 done
 ```
+
+## 6. Default Run With Foot Clearance and Contact Force
+
+This is one diagnostic run on an assumed-limits model, with no pass/fail
+criteria. MuJoCo 4.2.0 completed all 17,000 steps using the default
+configuration. The [summary](../simulation/clearance_study/default.json) and
+[time series](../simulation/clearance_study/default.jsonl) come from the same run.
+
+Gait control starts at zero-based step 1000 (`time_s = 0.5005 s` in the JSONL).
+Clearance is measured from each foot sphere's centre to the floor. The sphere
+radius is 3 mm, so surface clearance is the reported clearance minus 3 mm.
+
+| Foot | Centre clearance at gait start (mm) | Last step with centre clearance ≤ 0 |
+|---|---:|---|
+| FL | 6.015 | Never |
+| FR | 4.746 | Never |
+| RL | 4.288 | Never |
+| RR | 5.887 | Never |
+
+The last recorded foot-floor contact was at step 28. Throughout the sampled
+gait, the smallest centre clearance of any foot was 4.288 mm (RL), leaving
+1.288 mm between that sphere's surface and the plane. The solver reported
+0 N for every foot-floor contact, including the contacts recorded during the
+hold.
+
+Non-foot floor contact was recorded from step 0 (`time_s = 0.0005 s`). It
+preceded the first tilt above 45° at step 2063 (`1.0320 s`) and the first tilt
+above 90° at step 2245 (`1.1230 s`). The contact flag records timing without
+establishing what caused the tilt.
