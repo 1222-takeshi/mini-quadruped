@@ -7,6 +7,7 @@ From the repository root (needs the `mujoco` and `numpy` packages and g++):
     python3 tools/mujoco_feasibility.py --timeseries PATH
     python3 tools/mujoco_feasibility.py --clamp-targets --timeseries PATH
     python3 tools/mujoco_feasibility.py --servo-limit-scale 2.0 --timeseries PATH
+    python3 tools/mujoco_feasibility.py --duty 0.60 --timeseries PATH
 
 Writes simulation/mujoco_feasibility_result.json. When --timeseries PATH is
 given, also writes one JSON object per completed finite simulation step (JSONL)
@@ -14,6 +15,7 @@ to PATH. When --clamp-targets is given, clamps each commanded joint target to
 the model's joint range before sending it to the actuators and prints a clamp
 summary line to stdout (without adding fields to the result JSON).
 --servo-limit-scale changes the assumed actuator force limit for this run.
+--duty overrides the host gait's stance fraction for this run.
 The runner records what happened without defining a pass/fail criterion or
 claiming that the gait works.
 """
@@ -39,9 +41,11 @@ LEGS = ["FL", "FR", "RL", "RR"]
 
 PROBE = r"""
 #include <cstdio>
+#include <cstdlib>
 #include "gait.hpp"
-int main() {
-    const quadruped::GaitConfig cfg;   // hip 95, stride 36, duty 0.5, knee -25
+int main(int argc, char** argv) {
+    quadruped::GaitConfig cfg;
+    if (argc > 1) cfg.duty = std::strtod(argv[1], nullptr);
     const auto cycle = quadruped::generate_cycle(cfg);
     const auto feet = quadruped::generate_foot_positions(cfg);
     std::printf("%d %.17g %.17g %.17g %.17g\n", cfg.steps_per_cycle, cfg.hip_height,
@@ -55,7 +59,7 @@ int main() {
 """
 
 
-def host_trajectory():
+def host_trajectory(duty=None):
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "probe.cpp"
         exe = Path(tmp) / "probe"
@@ -63,7 +67,10 @@ def host_trajectory():
         sw = ROOT / "software"
         subprocess.run(["g++", "-std=c++17", f"-I{sw}", str(src), str(sw / "gait.cpp"),
                         str(sw / "leg_ik.cpp"), "-o", str(exe)], check=True)
-        lines = subprocess.run([str(exe)], check=True, capture_output=True,
+        command = [str(exe)]
+        if duty is not None:
+            command.append(str(duty))
+        lines = subprocess.run(command, check=True, capture_output=True,
                                text=True).stdout.splitlines()
     head = lines[0].split()
     params = {"steps_per_cycle": int(head[0]), "hip_height_mm": float(head[1]),
@@ -78,6 +85,13 @@ def positive_finite_float(value):
     if not math.isfinite(scale) or scale <= 0.0:
         raise argparse.ArgumentTypeError("expected a finite number greater than zero")
     return scale
+
+
+def duty_factor(value):
+    duty = float(value)
+    if not 0.0 < duty <= 1.0:
+        raise argparse.ArgumentTypeError("expected a stance fraction in (0, 1]")
+    return duty
 
 
 def parse_args(argv=None):
@@ -109,6 +123,12 @@ def parse_args(argv=None):
         default=1.0,
         metavar="F",
         help="Scale the assumed actuator force limit for this run (default: 1.0).",
+    )
+    parser.add_argument(
+        "--duty",
+        type=duty_factor,
+        metavar="F",
+        help="Override the host gait stance fraction (0 < F <= 1, host default: 0.5).",
     )
     return parser.parse_args(argv)
 
@@ -162,7 +182,7 @@ def main(argv=None):
     import numpy as np
     import mujoco
 
-    params, rows = host_trajectory()
+    params, rows = host_trajectory(args.duty)
     servo = np.array([r[:8] for r in rows])
     feet_mm = np.array([r[8:16] for r in rows]).reshape(len(rows), 4, 2)
     zeros = np.array([HIP_ZERO, KNEE_ZERO] * 4)

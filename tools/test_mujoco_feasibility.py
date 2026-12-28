@@ -358,7 +358,7 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
     return mod
 
 
-def _synthetic_trajectory():
+def _synthetic_trajectory(_duty=None):
     params = {
         "steps_per_cycle": 4,
         "hip_height_mm": 95.0,
@@ -455,6 +455,19 @@ class CliParsingTest(unittest.TestCase):
         self.assertIsNone(args.timeseries)
         self.assertFalse(args.clamp_targets)
         self.assertEqual(args.servo_limit_scale, 1.0)
+        self.assertIsNone(args.duty)
+
+    def test_duty_accepts_stance_fractions(self):
+        for value in ("0.60", "0.65", "1"):
+            with self.subTest(value=value):
+                self.assertEqual(runner.parse_args(["--duty", value]).duty, float(value))
+
+    def test_duty_rejects_invalid_values(self):
+        for value in ("0", "-0.1", "1.01", "nan", "inf", "-inf", "bad"):
+            with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    runner.parse_args([f"--duty={value}"])
+                self.assertEqual(exc.exception.code, 2)
 
     def test_servo_limit_scale_rejects_invalid_values(self):
         for value in ("0", "-1", "nan", "inf", "bad"):
@@ -487,6 +500,7 @@ class CliParsingTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("--timeseries", proc.stdout)
         self.assertIn("--clamp-targets", proc.stdout)
+        self.assertIn("--duty", proc.stdout)
 
     def test_unknown_flag_exits_with_code_2(self):
         proc = subprocess.run(
@@ -496,6 +510,38 @@ class CliParsingTest(unittest.TestCase):
             timeout=30,
         )
         self.assertEqual(proc.returncode, 2)
+
+
+class DutyOverrideTest(unittest.TestCase):
+    def test_duty_changes_host_targets_sent_to_actuators_and_reported_duty(self):
+        host_trajectory = runner.host_trajectory
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            default_ctrls = []
+            override_ctrls = []
+            default_result = tmp / "default.json"
+            override_result = tmp / "override.json"
+            timeseries = tmp / "override.jsonl"
+
+            code, _ = _run_stubbed(
+                [], SAMPLE_SCRIPT, default_result,
+                trajectory_fn=host_trajectory, recorded_ctrls=default_ctrls,
+            )
+            self.assertEqual(code, 0)
+            code, _ = _run_stubbed(
+                ["--duty", "0.65", "--timeseries", str(timeseries)],
+                SAMPLE_SCRIPT, override_result,
+                trajectory_fn=host_trajectory, recorded_ctrls=override_ctrls,
+            )
+            self.assertEqual(code, 0)
+
+            default_params = json.loads(default_result.read_text())["gait_params"]
+            override_params = json.loads(override_result.read_text())["gait_params"]
+            self.assertEqual(default_params["duty"], 0.5)
+            self.assertEqual(override_params, dict(default_params, duty=0.65))
+            self.assertEqual(len(override_ctrls), len(default_ctrls))
+            self.assertNotEqual(override_ctrls[2:], default_ctrls[2:])
+            self.assertEqual(len(timeseries.read_text().splitlines()), len(override_ctrls))
 
 
 class ServoLimitScaleTest(unittest.TestCase):
@@ -933,7 +979,7 @@ class TimeseriesOutputTest(unittest.TestCase):
             )
 
 
-def _out_of_range_trajectory():
+def _out_of_range_trajectory(_duty=None):
     params = {
         "steps_per_cycle": 4,
         "hip_height_mm": 95.0,
