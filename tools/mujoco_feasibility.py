@@ -9,8 +9,10 @@ From the repository root (needs the `mujoco` and `numpy` packages and g++):
     python3 tools/mujoco_feasibility.py --servo-limit-scale 2.0 --timeseries PATH
     python3 tools/mujoco_feasibility.py --kp-scale 5 --kv-scale 10 --timeseries PATH
     python3 tools/mujoco_feasibility.py --duty 0.60 --timeseries PATH
+    python3 tools/mujoco_feasibility.py --actuator-model lag --timeseries PATH
 
-Writes simulation/mujoco_feasibility_result.json. When --timeseries PATH is
+Writes simulation/mujoco_feasibility_result.json in default (pd) mode or
+simulation/lag_model/lag.json in lag mode. When --timeseries PATH is
 given, also writes one JSON object per completed finite simulation step (JSONL)
 to PATH. When --clamp-targets is given, clamps each commanded joint target to
 the model's joint range before sending it to the actuators and prints a clamp
@@ -32,6 +34,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULT = ROOT / "simulation" / "mujoco_feasibility_result.json"
+LAG_RESULT = ROOT / "simulation" / "lag_model" / "lag.json"
 MJCF = ROOT / "simulation" / "mini_quadruped.xml"
 DYNAMICS = ROOT / "simulation" / "dynamics_params.json"
 
@@ -40,6 +43,12 @@ SETTLE_S = 0.5
 CYCLES = 5
 HIP_ZERO, KNEE_ZERO = 90.0, 65.0   # servo degrees at joint angle 0 (make_urdf.py)
 LEGS = ["FL", "FR", "RL", "RR"]
+
+# Lag assumptions. See docs/ACTUATOR_MODEL.md for sources and derivation.
+LAG_REFERENCE_STEP_RAD = math.radians(60.0)
+LAG_RATE_LIMIT_RAD_S = LAG_REFERENCE_STEP_RAD / 0.10
+LAG_TIME_CONSTANT_S = LAG_REFERENCE_STEP_RAD / LAG_RATE_LIMIT_RAD_S
+LAG_VELOCITY_GAIN = 0.1  # N m per rad/s of velocity error (chosen)
 
 PROBE = r"""
 #include <cstdio>
@@ -129,6 +138,12 @@ def parse_args(argv=None):
         ),
     )
     parser.add_argument(
+        "--actuator-model",
+        choices=("pd", "lag"),
+        default="pd",
+        help="Use position PD (default) or a rate-limited lag with velocity feedback.",
+    )
+    parser.add_argument(
         "--servo-limit-scale",
         type=positive_finite_float,
         default=1.0,
@@ -155,7 +170,10 @@ def parse_args(argv=None):
         metavar="F",
         help="Override the host gait stance fraction (0 < F <= 1, host default: 0.5).",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.actuator_model == "lag" and (args.kp_scale != 1.0 or args.kv_scale != 1.0):
+        parser.error("--kp-scale and --kv-scale apply only to the pd actuator model")
+    return args
 
 
 def clamp_joint_targets(np_mod, target, limits):
@@ -210,10 +228,12 @@ def _same_output_path(path_a, path_b):
 
 def main(argv=None):
     args = parse_args(argv)
-    if args.timeseries is not None and _same_output_path(args.timeseries, RESULT):
+    lag = args.actuator_model == "lag"
+    result_path = LAG_RESULT if lag else RESULT
+    if args.timeseries is not None and _same_output_path(args.timeseries, result_path):
         print(
             f"error: --timeseries path {args.timeseries} must not refer to the "
-            f"same file as summary output {RESULT}",
+            f"same file as summary output {result_path}",
             file=sys.stderr,
         )
         return 2
@@ -229,9 +249,21 @@ def main(argv=None):
 
     result = {"mujoco_version": mujoco.__version__, "gait_params": params,
               "cycle_s": CYCLE_S, "cycles": CYCLES, "settle_s": SETTLE_S}
+    if lag:
+        result_path.parent.mkdir(parents=True, exist_ok=True)
+        result.update(actuator_model="lag", lag_assumptions={
+            "rate_limit_rad_s": LAG_RATE_LIMIT_RAD_S,
+            "time_constant_s": LAG_TIME_CONSTANT_S,
+            "velocity_gain_nm_per_rad_s": LAG_VELOCITY_GAIN,
+        })
     saturation_tolerance = 1e-9
     try:
         model = mujoco.MjModel.from_xml_path(str(MJCF))
+        if lag:
+            # Convert the existing fixed-gain, affine-bias actuators to velocity
+            # feedback. MuJoCo still enforces their loaded force limits.
+            model.actuator_gainprm[:, 0] = LAG_VELOCITY_GAIN
+            model.actuator_biasprm[:, :3] = [0.0, 0.0, -LAG_VELOCITY_GAIN]
         if args.kp_scale != 1.0 or args.kv_scale != 1.0:
             result["gain_scales"] = {"kp": args.kp_scale, "kv": args.kv_scale}
             # MJCF position actuators use fixed gain and affine bias:
@@ -255,7 +287,7 @@ def main(argv=None):
         data = mujoco.MjData(model)
     except Exception as exc:  # record, do not hide
         result.update(loads=False, error=repr(exc))
-        RESULT.write_text(json.dumps(result, indent=2) + "\n")
+        result_path.write_text(json.dumps(result, indent=2) + "\n")
         print("model failed to load:", exc)
         return 1
     result.update(loads=True, timestep_s=model.opt.timestep, nbody=int(model.nbody),
@@ -270,6 +302,15 @@ def main(argv=None):
     # Kinematic cross-check at row 0: MuJoCo foot tips vs C++ foot_position,
     # in each leg's hip frame (x forward, z downward).
     jadr = [model.joint(f"{l}_{j}").qposadr[0] for l in LEGS for j in ("hip", "knee")]
+
+    def set_control(cmd):
+        if lag:
+            velocity_request = (cmd - data.qpos[jadr]) / LAG_TIME_CONSTANT_S
+            data.ctrl[:] = np.clip(velocity_request, -LAG_RATE_LIMIT_RAD_S,
+                                   LAG_RATE_LIMIT_RAD_S)
+        else:
+            data.ctrl[:] = cmd
+
     data.qpos[jadr] = targets[0]
     mujoco.mj_forward(model, data)
     errs = []
@@ -295,7 +336,7 @@ def main(argv=None):
     mujoco.mj_resetData(model, data)
     data.qpos[jadr] = targets[0]
     data.qpos[2] += height_offset
-    data.ctrl[:] = (
+    set_control(
         clamp_joint_targets(np, targets[0], limits)
         if args.clamp_targets else targets[0]
     )
@@ -338,9 +379,9 @@ def main(argv=None):
                 step_clamp_delta = float(delta.max())
                 if step_clamp_delta > 0.0:
                     step_clamped_joints = int((delta > 0.0).sum())
-                data.ctrl[:] = cmd
             else:
-                data.ctrl[:] = raw_cmd
+                cmd = raw_cmd
+            set_control(cmd)
             mujoco.mj_step(model, data)
             done += 1
             if not np.isfinite(data.qpos).all():
@@ -380,7 +421,8 @@ def main(argv=None):
             foot_counts.append(len(touching))
             for k in touching:
                 per_foot_steps[k] += 1
-            max_err = max(max_err, float(np.abs(data.ctrl - data.qpos[jadr]).max()))
+            angle_cmd = cmd if lag else data.ctrl
+            max_err = max(max_err, float(np.abs(angle_cmd - data.qpos[jadr]).max()))
             saturated = bool(
                 (np.abs(data.actuator_force) >= force_limit - saturation_tolerance).any()
             )
@@ -441,7 +483,7 @@ def main(argv=None):
         max_joint_tracking_error_rad=max_err,
         fraction_steps_with_saturated_actuator=sat / max(res_steps, 1),
     )
-    RESULT.write_text(json.dumps(result, indent=2) + "\n")
+    result_path.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
     if args.clamp_targets:
         print(
