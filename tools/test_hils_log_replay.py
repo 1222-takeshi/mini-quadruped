@@ -15,6 +15,7 @@ import nano_serial_mock as mock  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPLAY = ROOT / "tools" / "hils_log_replay.py"
+CONVERTER = ROOT / "tools" / "timeseries_to_hils.py"
 MOCK_CLI = ROOT / "tools" / "nano_serial_mock.py"
 SAMPLES = ROOT / "simulation" / "logs"
 
@@ -34,6 +35,57 @@ def base_record(**overrides):
 
 def jsonl(*records):
     return "".join(json.dumps(record, separators=(",", ":")) + "\n" for record in records)
+
+
+class TimeseriesConversionTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.source = Path(directory.name) / "timeseries.jsonl"
+        self.output = Path(directory.name) / "hils.jsonl"
+        self.rows = [
+            {"step": 7, "time_s": 0.0005, "base_height_m": 0.09, "tilt_deg": 0.5,
+             "foot_contact": {"FL": True, "FR": False, "RL": True, "RR": False},
+             "actuator_saturated": False},
+            {"step": 8, "time_s": 0.00125, "base_height_m": 0.08, "tilt_deg": 32.0,
+             "foot_contact": {"FL": False, "FR": True, "RL": False, "RR": True},
+             "actuator_saturated": True},
+        ]
+        self.source.write_text(jsonl(*self.rows), encoding="utf-8")
+
+    def convert(self):
+        return subprocess.run([sys.executable, str(CONVERTER), str(self.source),
+                               "--output", str(self.output)], capture_output=True, text=True)
+
+    def test_conversion_shape_and_replayed_observations_in_order(self):
+        conversion = self.convert()
+        self.assertEqual(conversion.returncode, 0, conversion.stderr)
+        records = hlog.load_log(self.output)
+        self.assertEqual(len(records), len(self.rows))
+        for seq, (record, timestamp) in enumerate(zip(records, (0.5, 1.25))):
+            self.assertEqual(record, base_record(seq=seq, timestamp_ms=timestamp,
+                                                 source="mujoco_feasibility",
+                                                 command=record["command"]))
+
+        replay = subprocess.run([sys.executable, str(REPLAY), str(self.output)],
+                                capture_output=True, text=True)
+        self.assertEqual(replay.returncode, 0, replay.stderr)
+        commands = replay.stdout.splitlines()
+        self.assertEqual(commands, [record["command"] for record in records])
+        for command, row in zip(commands, self.rows):
+            event, payload = command.split(" ", 1)
+            self.assertEqual(event, "observe")
+            self.assertEqual(json.loads(payload), row)
+
+    def test_malformed_second_row_leaves_output_untouched(self):
+        self.output.write_text("existing\n", encoding="utf-8")
+        self.rows[1]["actuator_saturated"] = 1
+        self.source.write_text(jsonl(*self.rows), encoding="utf-8")
+        conversion = self.convert()
+        self.assertEqual(conversion.returncode, 1)
+        self.assertIn("line 2", conversion.stderr)
+        self.assertIn("actuator_saturated", conversion.stderr)
+        self.assertEqual(self.output.read_text(encoding="utf-8"), "existing\n")
 
 
 class SchemaTest(unittest.TestCase):
