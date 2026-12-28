@@ -386,6 +386,7 @@ class TimeseriesTest(unittest.TestCase):
     def run_analyser(self, samples, output_format="text"):
         summary = _load_recorded_dict()
         summary["settle_s"] = 0.00075  # 1.5 timesteps rounds to two hold steps.
+        summary["cycle_s"] = 4 * summary["timestep_s"]
         with tempfile.TemporaryDirectory() as tmpdir:
             summary_path = Path(tmpdir) / "summary.json"
             summary_path.write_text(json.dumps(summary), encoding="utf-8")
@@ -394,12 +395,12 @@ class TimeseriesTest(unittest.TestCase):
                 {
                     "step": step,
                     "time_s": (step + 1) * summary["timestep_s"],
-                    "base_height_m": 0.09,
+                    "base_height_m": height[0] if height else 0.09,
                     "tilt_deg": tilt,
                     "foot_contact": {leg: leg == contact for leg in analyser.LEGS},
                     "actuator_saturated": saturated,
                 }
-                for step, tilt, contact, saturated in samples
+                for step, tilt, contact, saturated, *height in samples
             )
             timeseries_path.write_text(
                 "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
@@ -447,6 +448,58 @@ class TimeseriesTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("steps.jsonl:2", proc.stderr)
         self.assertIn("increasing", proc.stderr)
+
+    def test_contact_onset_and_first_cycle_boundaries(self):
+        proc = self.run_analyser([
+            (0, 0, "FL", False, 0.12),
+            (1, 0, "RL", False, 0.11),
+            (2, 45, None, False, 0.10),  # First gait-controlled sample.
+            (3, 46, None, False, 0.13),
+            (4, 90, None, False, 0.07),
+            (5, 91, None, False, 0.08),  # Final sample of first cycle.
+            (6, 100, "RR", False, 0.01),  # Later contact and lower height.
+        ], "json")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        onset = json.loads(proc.stdout)["timeseries_observations"]["contact_onset"]
+        self.assertEqual(onset["gait_start"], {
+            "step": 2, "time_s": 0.0015, "base_height_m": 0.10,
+        })
+        self.assertEqual(onset["first_tilt_crossings"]["45"]["base_height_m"], 0.13)
+        self.assertEqual(onset["first_tilt_crossings"]["90"]["base_height_m"], 0.08)
+        self.assertEqual(onset["first_gait_cycle"], {
+            "steps_expected": 4,
+            "steps_recorded": 4,
+            "min_base_height_m": 0.07,
+            "max_base_height_m": 0.13,
+            "end": {"step": 5, "time_s": 0.003, "base_height_m": 0.08},
+        })
+        self.assertEqual(onset["last_foot_contact"]["step"], 6)
+        self.assertEqual(onset["gait_steps_with_foot_contact"], 1)
+        self.assertAlmostEqual(onset["hold"]["height_change_m"], -0.01)
+        self.assertTrue(onset["hold"]["height_decreasing_at_end"])
+
+    def test_contact_onset_with_partial_cycle_and_no_contact(self):
+        proc = self.run_analyser([
+            (0, 0, None, False, 0.09),
+            (1, 0, None, False, 0.10),
+            (3, 20, None, False, 0.11),  # Gait-start sample is missing.
+        ], "json")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        onset = json.loads(proc.stdout)["timeseries_observations"]["contact_onset"]
+        self.assertIsNone(onset["gait_start"])
+        self.assertIsNone(onset["first_tilt_crossings"]["45"])
+        self.assertIsNone(onset["first_tilt_crossings"]["90"])
+        self.assertIsNone(onset["last_foot_contact"])
+        self.assertEqual(onset["gait_steps_with_foot_contact"], 0)
+        self.assertEqual(onset["first_gait_cycle"]["steps_recorded"], 1)
+        self.assertIsNone(onset["first_gait_cycle"]["end"])
+        self.assertFalse(onset["hold"]["height_decreasing_at_end"])
+
+    def test_contact_onset_requires_finite_height(self):
+        proc = self.run_analyser([(0, 0, None, False, float("nan"))])
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("steps.jsonl:1", proc.stderr)
+        self.assertIn("base_height_m", proc.stderr)
 
 
 class ValidationAndBoundariesTest(unittest.TestCase):

@@ -404,3 +404,50 @@ hold and gait. It reports `never` for events absent from the recorded steps.
 With `--format json`, absent events appear as `null` in `timeseries_observations`.
 The saturation streak is zero if no recorded step has a saturated actuator.
 These observations carry no pass/fail verdict.
+
+## 5. Foot–Floor Contact Onset
+
+The offline analyser reads heights, times, and foot-contact flags from the
+[default JSONL](../simulation/clamp_study/default.jsonl) and
+[duty 0.65 JSONL](../simulation/duty_study/duty_0.65.jsonl). The paired summary
+JSON files supply the hold duration, cycle duration, and timestep. Steps are
+zero-based and times are post-step. Gait start is the first sample under gait
+control. The first-cycle range includes that sample through the final step of
+the cycle, inclusive. Tilt crossings use the first sample strictly above each
+listed angle. Heights and times below are rounded.
+
+| Observation | Default | Duty 0.65 |
+|---|---:|---:|
+| Last step with any foot-floor contact (step, s) | 28, 0.0145 | 28, 0.0145 |
+| Gait steps with any foot-floor contact | 0 | 0 |
+| Base height at gait start (step 1000, 0.5005 s), m | 0.096723 | 0.097066 |
+| Base height at first tilt above 45° (step, s, m) | 2063, 1.0320, 0.094297 | 2865, 1.4330, 0.096389 |
+| Base height at first tilt above 90° (step, s, m) | 2245, 1.1230, 0.044941 | 3065, 1.5330, 0.047085 |
+| First-cycle minimum / maximum base height, m | 0.038505 / 0.099533 | 0.041928 / 0.105579 |
+| Base height at first-cycle end (step 4199, 2.1000 s), m | 0.050467 | 0.049877 |
+| Hold height change from first to last recorded hold sample, m | +0.001725 | +0.002068 |
+| Height change between the final two hold samples, m | −8.82 × 10⁻⁸ | −6.52 × 10⁻⁸ |
+
+In both runs, recorded foot-floor contact ended early in the hold, before gait
+control and before either tilt crossing. Base height was already decreasing
+between the final two hold samples. The net rise during the hold and the peak
+above the gait-start height in the first cycle rule out a continuous descent
+through that interval. The large height loss visible by the 90° crossing came
+after the last recorded foot contact.
+
+The logs record foot-floor contact flags on every completed step. Any gait
+contact flagged on even one step would appear here, so brief contact lost
+through aggregation or downsampling cannot explain the zero recorded gait
+contacts. The flags cannot resolve events between samples. Base height and
+tilt alone also cannot distinguish insufficient foot reach at the commanded
+stance geometry from the feet following a different trajectory because of
+joint tracking or body motion. These files lack per-foot floor clearance,
+contact forces, and commanded and measured joint trajectories.
+
+To reproduce the figures from the repository root:
+
+```sh
+for run in simulation/clamp_study/default simulation/duty_study/duty_0.65; do
+    python3 tools/trot_result_analyser.py "$run.json" --timeseries "$run.jsonl"
+done
+```
