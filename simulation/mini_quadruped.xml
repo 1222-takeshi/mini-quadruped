@@ -16,7 +16,7 @@
         <inertial pos="0 0 -0.025" mass="0.0184" diaginertia="4.05413333e-06 4.22586667e-06 6.13333333e-07" />
         <body name="FL_lower" pos="0 0 -0.05">
           <joint name="FL_knee" type="hinge" axis="0 -1 0" range="0.998328332 1.49400184" limited="true" />
-          <geom type="box" pos="0 0 -0.03" size="0.007 0.006 0.03" contype="1" conaffinity="0" />
+          <geom type="box" pos="0 0 -0.0275212622" size="0.007 0.006 0.0275212622" contype="1" conaffinity="0" />
           <inertial pos="0 0 -0.03" mass="0.005" diaginertia="1.56e-06 1.58166667e-06 1.41666667e-07" />
           <geom name="FL_foot" type="sphere" pos="0 0 -0.057" size="0.003" contype="1" conaffinity="0" />
           <site name="FL_tip" pos="0 0 -0.06" size="0.001" />
@@ -28,7 +28,7 @@
         <inertial pos="0 0 -0.025" mass="0.0184" diaginertia="4.05413333e-06 4.22586667e-06 6.13333333e-07" />
         <body name="FR_lower" pos="0 0 -0.05">
           <joint name="FR_knee" type="hinge" axis="0 -1 0" range="0.998328332 1.49400184" limited="true" />
-          <geom type="box" pos="0 0 -0.03" size="0.007 0.006 0.03" contype="1" conaffinity="0" />
+          <geom type="box" pos="0 0 -0.0275212622" size="0.007 0.006 0.0275212622" contype="1" conaffinity="0" />
           <inertial pos="0 0 -0.03" mass="0.005" diaginertia="1.56e-06 1.58166667e-06 1.41666667e-07" />
           <geom name="FR_foot" type="sphere" pos="0 0 -0.057" size="0.003" contype="1" conaffinity="0" />
           <site name="FR_tip" pos="0 0 -0.06" size="0.001" />
@@ -40,7 +40,7 @@
         <inertial pos="0 0 -0.025" mass="0.0184" diaginertia="4.05413333e-06 4.22586667e-06 6.13333333e-07" />
         <body name="RL_lower" pos="0 0 -0.05">
           <joint name="RL_knee" type="hinge" axis="0 -1 0" range="0.998328332 1.49400184" limited="true" />
-          <geom type="box" pos="0 0 -0.03" size="0.007 0.006 0.03" contype="1" conaffinity="0" />
+          <geom type="box" pos="0 0 -0.0275212622" size="0.007 0.006 0.0275212622" contype="1" conaffinity="0" />
           <inertial pos="0 0 -0.03" mass="0.005" diaginertia="1.56e-06 1.58166667e-06 1.41666667e-07" />
           <geom name="RL_foot" type="sphere" pos="0 0 -0.057" size="0.003" contype="1" conaffinity="0" />
           <site name="RL_tip" pos="0 0 -0.06" size="0.001" />
@@ -52,7 +52,7 @@
         <inertial pos="0 0 -0.025" mass="0.0184" diaginertia="4.05413333e-06 4.22586667e-06 6.13333333e-07" />
         <body name="RR_lower" pos="0 0 -0.05">
           <joint name="RR_knee" type="hinge" axis="0 -1 0" range="0.998328332 1.49400184" limited="true" />
-          <geom type="box" pos="0 0 -0.03" size="0.007 0.006 0.03" contype="1" conaffinity="0" />
+          <geom type="box" pos="0 0 -0.0275212622" size="0.007 0.006 0.0275212622" contype="1" conaffinity="0" />
           <inertial pos="0 0 -0.03" mass="0.005" diaginertia="1.56e-06 1.58166667e-06 1.41666667e-07" />
           <geom name="RR_foot" type="sphere" pos="0 0 -0.057" size="0.003" contype="1" conaffinity="0" />
           <site name="RR_tip" pos="0 0 -0.06" size="0.001" />

@@ -46,6 +46,39 @@ class MakeMjcfTest(unittest.TestCase):
         committed = ROOT / "simulation" / "mini_quadruped.xml"
         self.assertEqual(committed.read_bytes(), self.out.read_bytes())
 
+    def test_lower_collision_box_ends_above_foot_sphere_centre(self):
+        radius = make_mjcf.FOOT_RADIUS
+        for body in self.root.iter("body"):
+            if not body.get("name", "").endswith("_lower"):
+                continue
+            box = body.find("geom[@type='box']")
+            foot = body.find("geom[@type='sphere']")
+            box_bottom = float(box.get("pos").split()[2]) - float(box.get("size").split()[2])
+            centre_z = float(foot.get("pos").split()[2])
+            self.assertAlmostEqual(centre_z, -0.06 + radius, places=9)
+            self.assertGreaterEqual(box_bottom, centre_z)
+
+    def test_lower_inertial_keeps_full_link_box(self):
+        dyn = json.loads((ROOT / "simulation" / "dynamics_params.json").read_text())
+        full = make_mjcf.box_inertia(dyn["link_mass"]["value"]["leg_lower"],
+                                     (0.014, 0.012, 0.06))
+        for body in self.root.iter("body"):
+            if body.get("name", "").endswith("_lower"):
+                inertial = body.find("inertial")
+                self.assertEqual(inertial.get("pos"), make_mjcf.m(0, 0, -0.03))
+                got = [float(v) for v in inertial.get("diaginertia").split()]
+                for a, b in zip(got, full):
+                    self.assertAlmostEqual(a, b, places=12)
+
+    @unittest.skipIf(mujoco is None, "mujoco package not installed")
+    def test_foot_plane_check_passes_both_poses(self):
+        for pose in ("neutral", "initial-hold"):
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_mjcf_foot_plane.py"),
+                 str(self.out), "--pose", pose],
+                capture_output=True, text=True, timeout=300)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     @unittest.skipIf(mujoco is None, "mujoco package not installed")
     def test_loads_in_mujoco_with_matching_mass(self):
         model = mujoco.MjModel.from_xml_path(str(self.out))
