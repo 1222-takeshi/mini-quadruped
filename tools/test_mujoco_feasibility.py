@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for tools/mujoco_feasibility.py, --timeseries, and --clamp-targets."""
+"""Tests for the MuJoCo feasibility runner and its opt-in CLI flags."""
 
 import contextlib
 import copy
@@ -225,7 +225,8 @@ def _quat_about_x(angle_deg):
 
 
 def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
-                      jnt_range=None, recorded_ctrls=None, init_ctrls=None):
+                      jnt_range=None, recorded_ctrls=None, init_ctrls=None,
+                      init_force_ranges=None):
     """Build a synthetic MuJoCo module driven by a list of per-step dicts.
 
     Each entry in `step_script` may set:
@@ -277,6 +278,8 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
 
     class FakeMjData:
         def __init__(self, model):
+            if init_force_ranges is not None:
+                init_force_ranges.extend(_to_nested_list(model.actuator_forcerange))
             self._model = model
             self._step_idx = 0
             self.time = 0.0
@@ -376,7 +379,7 @@ def _synthetic_trajectory():
 def _run_stubbed(argv, step_script, result_path, *, settle_s=0.002, cycle_s=0.004,
                  cycles=1, timestep_s=0.001, load_error=None,
                  trajectory_fn=_synthetic_trajectory, jnt_range=None,
-                 recorded_ctrls=None, init_ctrls=None):
+                 recorded_ctrls=None, init_ctrls=None, init_force_ranges=None):
     fake_np = _make_fake_numpy()
     fake_mj = _make_fake_mujoco(
         step_script,
@@ -385,6 +388,7 @@ def _run_stubbed(argv, step_script, result_path, *, settle_s=0.002, cycle_s=0.00
         jnt_range=jnt_range,
         recorded_ctrls=recorded_ctrls,
         init_ctrls=init_ctrls,
+        init_force_ranges=init_force_ranges,
     )
     buf = io.StringIO()
     with mock.patch.dict(sys.modules, {"numpy": fake_np, "mujoco": fake_mj}), \
@@ -450,6 +454,14 @@ class CliParsingTest(unittest.TestCase):
         args = runner.parse_args([])
         self.assertIsNone(args.timeseries)
         self.assertFalse(args.clamp_targets)
+        self.assertEqual(args.servo_limit_scale, 1.0)
+
+    def test_servo_limit_scale_rejects_invalid_values(self):
+        for value in ("0", "-1", "nan", "inf", "bad"):
+            with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    runner.parse_args(["--servo-limit-scale", value])
+                self.assertEqual(exc.exception.code, 2)
 
     def test_timeseries_flag_parses_path(self):
         args = runner.parse_args(["--timeseries", "out/ts.jsonl"])
@@ -484,6 +496,44 @@ class CliParsingTest(unittest.TestCase):
             timeout=30,
         )
         self.assertEqual(proc.returncode, 2)
+
+
+class ServoLimitScaleTest(unittest.TestCase):
+    def test_explicit_unit_scale_is_byte_identical_to_default(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = Path(tmpdir) / "result.json"
+            timeseries = Path(tmpdir) / "run.jsonl"
+            args = ["--timeseries", str(timeseries)]
+            code, stdout = _run_stubbed(args, SAMPLE_SCRIPT, result)
+            self.assertEqual(code, 0)
+            baseline = (result.read_bytes(), timeseries.read_bytes(), stdout)
+
+            code, stdout = _run_stubbed(
+                args + ["--servo-limit-scale", "1.0"], SAMPLE_SCRIPT, result
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual((result.read_bytes(), timeseries.read_bytes(), stdout), baseline)
+
+    def test_scaled_force_bounds_and_saturation_use_dynamics_effort_limit(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dynamics = Path(tmpdir) / "dynamics.json"
+            dynamics.write_text('{"servo_effort_limit": {"value": 0.2}}\n')
+            result = Path(tmpdir) / "result.json"
+            timeseries = Path(tmpdir) / "run.jsonl"
+            script = [{"forces": [force] * 8} for force in (0.177, 0.399, -0.4, 0.4)]
+            force_ranges = []
+            with mock.patch.object(runner, "DYNAMICS", dynamics):
+                code, _ = _run_stubbed(
+                    ["--servo-limit-scale", "2.0", "--timeseries", str(timeseries)],
+                    script, result, settle_s=0, init_force_ranges=force_ranges,
+                )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(force_ranges, [[-0.4, 0.4]] * 8)
+            summary = json.loads(result.read_text())
+            self.assertEqual(summary["fraction_steps_with_saturated_actuator"], 0.5)
+            rows = [json.loads(line) for line in timeseries.read_text().splitlines()]
+            self.assertEqual([row["actuator_saturated"] for row in rows], [False, False, True, True])
 
 
 class TimeseriesOutputTest(unittest.TestCase):
