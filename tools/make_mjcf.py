@@ -11,7 +11,10 @@ layout mirrors tools/make_urdf.py: base origin at the hip-axis plane, x
 forward, y left, z up, hip/knee axes about -Y, joint zero = servo zero
 (hip 90 deg, knee 65 deg) with the URDF servo-range limits.
 
-Inertias are uniform boxes on the collision boxes (as in make_urdf.py).
+Inertias are uniform boxes on the full-length link boxes (as in make_urdf.py).
+The lower-link collision box is shorter than that box: it ends at the foot
+sphere centre (length l2 - FOOT_RADIUS) so it stays above the sphere bottom.
+Mass/inertia/COM of the lower link are unchanged by this collision shortening.
 Actuator gains, floor friction and timestep are simulation-tuning
 assumptions, NOT measurements (dynamics_params.json lists them unmeasured).
 """
@@ -39,6 +42,7 @@ TIMESTEP = 0.0005         # s
 FOOT_RADIUS = 0.003       # m, rounded foot tip; sphere lowest point = leg tip
 KP = 1.0                  # N m / rad, position actuator
 KV = 0.03                 # N m s / rad, position actuator velocity gain
+COLLISION_DESIGN_TILT_DEG = 40.0  # lower-link pitch the collision box must clear
 FLOOR_FRICTION = 1.0      # sliding friction coefficient (MuJoCo default)
 
 
@@ -74,6 +78,21 @@ def add_inertial(body, mass, pos, size, z_variance=0.0):
     iyy += mass * z_variance
     ET.SubElement(body, "inertial", pos=m(*pos), mass=m(mass),
                   diaginertia=m(ixx, iyy, izz))
+
+
+def lower_collision_length(l2):
+    """Length of the lower-link collision box along the link axis (m).
+
+    Ends at the foot-sphere centre (l2 - FOOT_RADIUS), then is shortened further
+    so the box's lower corner (half-width LOWER_SECTION[0]/2 across the
+    pitch plane) stays above the sphere bottom while the link is pitched up to
+    COLLISION_DESIGN_TILT_DEG from vertical:
+        L_c - L_b >= (half_w sin(t) - R) / cos(t)
+    """
+    t = math.radians(COLLISION_DESIGN_TILT_DEG)
+    half_w = LOWER_SECTION[0] / 2000.0
+    extra = max(0.0, (half_w * math.sin(t) - FOOT_RADIUS) / math.cos(t))
+    return l2 - FOOT_RADIUS - extra
 
 
 def build(g, masses, effort_limit):
@@ -116,7 +135,13 @@ def build(g, masses, effort_limit):
         knee_lim = [math.radians(a - KNEE_SERVO_ZERO) for a in KNEE_SERVO_RANGE]
         ET.SubElement(lower, "joint", name=f"{leg}_knee", type="hinge", axis="0 -1 0",
                       range=m(*knee_lim), limited="true")
-        add_body_box_geom(lower, (0, 0, -l2 / 2), lo_size)
+        # Collision box ends above the foot-sphere centre so it cannot reach below
+        # the sphere bottom (docs/TROT_DIAGNOSIS.md section 7). Mass and inertia
+        # keep the full-length l2 box (the URDF link model), so total mass is
+        # unchanged; collision and inertia are deliberately split.
+        lo_col_len = lower_collision_length(l2)
+        add_body_box_geom(lower, (0, 0, -lo_col_len / 2),
+                          (*lo_size[:2], lo_col_len))
         add_inertial(lower, masses["leg_lower"], (0, 0, -l2 / 2), lo_size)
         ET.SubElement(lower, "geom", name=f"{leg}_foot", type="sphere",
                       pos=m(0, 0, -l2 + FOOT_RADIUS), size=m(FOOT_RADIUS),

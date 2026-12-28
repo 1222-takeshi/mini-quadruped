@@ -527,3 +527,64 @@ python3 tools/mujoco_feasibility.py --timeseries /tmp/nonfoot-default.jsonl
 The static checks print the bottom height of every geom and exit with status 1
 for both poses in the current model. The simulation command also writes its
 usual summary JSON.
+
+## 8. Lower-Link Collision Box Shortened Above the Foot Sphere
+
+Section 7 found the four lower-link collision boxes 2.881 mm below the foot
+sphere bottoms in the neutral pose. [make_mjcf.py](../tools/make_mjcf.py) now
+shortens that collision box along the link axis. It ends at the foot sphere
+centre (`l2 − 3 mm`) and is then shortened by a further 1.96 mm
+(`lower_collision_length`). That extra amount keeps the box's lower corner
+(half-width 7 mm across the pitch plane) above the sphere bottom with the link
+pitched up to 40° from vertical. A box that stops at the sphere centre fails
+the static check once the link is tilted, because the 27° neutral and 36°
+row-0 poses lower the corner below the sphere bottom. The collision box is now
+55.04 mm long, from 60 mm. The 40° figure is a design margin chosen here, not
+a measurement.
+
+**Mass and inertia.** The collision box and the inertial are now split
+explicitly. Each lower link keeps its 5 g mass, its centre of mass at
+`z = −30 mm`, and the uniform-box inertia of the full 14 × 12 × 60 mm link box,
+as in `make_urdf.py`. The generated MJCF's total mass is 0.3172 kg before and
+after (MuJoCo `body_mass.sum()`), so the change is 0 %. The approximation is
+that the lower-link mass distribution no longer matches its collision shape.
+
+**Static check** ([check_mjcf_foot_plane.py](../tools/check_mjcf_foot_plane.py)).
+Both poses now exit 0. The lower boxes' bottoms are 1.522 mm above the foot
+plane in the neutral pose. In the row-0 hold pose the two lowest boxes (FL, RR)
+are 0.410 mm above the foot plane and the other two are 3.560 mm above.
+Relative to the floor, the FL and RR boxes' bottoms in the row-0 pose are
+still 0.178 mm below world Z = 0, because that pose puts the feet at
+−0.588 mm.
+
+**Rerun.** `python3 tools/mujoco_feasibility.py --timeseries
+simulation/foot_plane_fix/default.jsonl` with the default configuration
+completed all 17,000 steps in MuJoCo 4.2.0. The
+[summary](../simulation/foot_plane_fix/default.json) and
+[time series](../simulation/foot_plane_fix/default.jsonl) come from the same
+run. Figures are compared with the section 6 run
+([clearance_study](../simulation/clearance_study/default.json)).
+
+| Quantity | Section 6 run | This run |
+|---|---:|---:|
+| Foot contact fraction FL / FR / RL / RR, all steps | 0.0017 / 0.0010 / 0.0009 / 0.0016 | 0.0896 / 0.0879 / 0.0760 / 0.0992 |
+| Foot contact fraction FL / FR / RL / RR, hold (steps 0–999) | not tabulated | 1.0 / 1.0 / 1.0 / 1.0 |
+| Foot contact fraction FL / FR / RL / RR, gait (steps 1000+) | not tabulated | 0.033 / 0.031 / 0.018 / 0.043 |
+| Sum of foot contact forces, mean of steps 900–999 | 0 N | 2.23 N (weight 3.11 N) |
+| First tilt above 45° | step 2063 (1.032 s) | step 3682 (1.841 s) |
+| First tilt above 90° | step 2245 (1.123 s) | step 3850 (1.926 s) |
+| Final tilt | 179.83° | 179.98° |
+| Fraction of steps with a saturated actuator | 0.940 | 0.934 (gait only: 0.992) |
+| Final base height | not recorded here | 50.0 mm |
+| Displacement at end (x, y) | not recorded here | 15.8 mm, 758.1 mm |
+
+During the hold the feet bear load in every step. The recorded foot forces
+carry about 72 % of the weight, and the remainder is not accounted for by
+them. Non-foot floor contact is still recorded from step 0, now only for
+`FL_lower/geom#4` and `RR_lower/geom#13`, and continuously for the first 1181
+steps, so the model still touches the floor with those two boxes during the
+hold. The rest of the run was not examined for non-foot contact beyond its
+overall fraction (0.657 of steps). In the gait phase the model falls over
+(final tilt about 180°) with the actuators saturated for nearly all of it.
+This section records the geometry fix and the figures above, and makes no claim
+about the cause of the fall or about walking.
