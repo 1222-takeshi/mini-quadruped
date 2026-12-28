@@ -7,13 +7,14 @@ import sys
 
 from mujoco_feasibility import (
     HIP_ZERO,
-    INITIAL_BASE_HEIGHT_M,
     KNEE_ZERO,
     LEGS,
     MJCF,
     geom_label,
     host_trajectory,
 )
+
+REFERENCE_BASE_HEIGHT_M = 0.095
 
 
 def main():
@@ -38,7 +39,7 @@ def main():
     data.qpos[joint_addresses] = np.radians(
         np.array(rows[0][:8]) - [HIP_ZERO, KNEE_ZERO] * len(LEGS)
     )
-    data.qpos[2] = INITIAL_BASE_HEIGHT_M
+    data.qpos[2] = REFERENCE_BASE_HEIGHT_M
     mujoco.mj_kinematics(model, data)
 
     floor = model.geom("floor").id

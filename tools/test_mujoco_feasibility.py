@@ -16,7 +16,7 @@ from unittest import mock
 
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parent
-RECORDED_RESULT = REPO_ROOT / "simulation" / "mujoco_feasibility_result.json"
+RECORDED_RESULT = REPO_ROOT / "simulation" / "spawn_height_fix" / "default.json"
 TOOL_PATH = TOOLS_DIR / "mujoco_feasibility.py"
 
 sys.path.insert(0, str(TOOLS_DIR))
@@ -278,7 +278,8 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
             geom_id = geom_ids[key] if isinstance(key, str) else key
             name = list(geom_ids)[geom_id]
             return types.SimpleNamespace(
-                id=geom_id, name="" if name == "lower_box" else name, bodyid=[1]
+                id=geom_id, name="" if name == "lower_box" else name, bodyid=[1],
+                size=[0.003] if name.endswith("_foot") else [],
             )
 
         def body(self, body_id):
@@ -321,7 +322,12 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
     def mj_forward(_model, data):
         if init_ctrls is not None:
             init_ctrls.append(list(data.ctrl))
-        return None
+        # At the reference height the two diagonal feet are 1 mm into the floor.
+        foot_z = data.qpos[2] - 0.093
+        data.geom_xpos = _FakeArray([
+            [0.0, 0.0, z]
+            for z in (0.0, foot_z, foot_z + 0.001, foot_z + 0.001, foot_z, 0.0, 0.0)
+        ])
 
     def mj_resetData(_model, data):
         data._step_idx = 0
@@ -608,7 +614,7 @@ class ServoLimitScaleTest(unittest.TestCase):
 
 
 class TimeseriesOutputTest(unittest.TestCase):
-    def test_default_behaviour_byte_identical_and_result_schema_unchanged(self):
+    def test_timeseries_preserves_summary_output(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             res_default = tmp / "default_result.json"
@@ -632,6 +638,7 @@ class TimeseriesOutputTest(unittest.TestCase):
             committed_keys = list(json.loads(RECORDED_RESULT.read_text(encoding="utf-8")).keys())
             actual_result = json.loads(res_default.read_text(encoding="utf-8"))
             self.assertEqual(list(actual_result.keys()), committed_keys)
+            self.assertAlmostEqual(actual_result["initial_height_offset_m"], 0.001, places=12)
             self.assertTrue(ts_path.is_file())
 
     def test_timeseries_jsonl_records_and_aggregate_consistency(self):
@@ -1023,7 +1030,7 @@ class TimeseriesOutputTest(unittest.TestCase):
 
     @unittest.skipIf(_real_mujoco is None or _real_numpy is None,
                      "mujoco and numpy packages not installed")
-    def test_short_real_mujoco_run_writes_valid_timeseries(self):
+    def test_short_real_mujoco_run_places_row_zero_feet_at_floor(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             res_path = tmp / "result.json"
@@ -1033,7 +1040,6 @@ class TimeseriesOutputTest(unittest.TestCase):
                     mock.patch.object(runner, "SETTLE_S", 0.001), \
                     mock.patch.object(runner, "CYCLE_S", 0.001), \
                     mock.patch.object(runner, "CYCLES", 1), \
-                    mock.patch.object(runner, "host_trajectory", _synthetic_trajectory), \
                     contextlib.redirect_stdout(buf):
                 code = runner.main(["--timeseries", str(ts_path)])
             self.assertEqual(code, 0)
@@ -1042,6 +1048,14 @@ class TimeseriesOutputTest(unittest.TestCase):
             self.assertEqual(len(lines), result["steps_completed"])
             records = [json.loads(line) for line in lines]
             self.assertEqual([r["step"] for r in records], list(range(len(records))))
+            # Step 0 records the spawn pose's geom positions before integration.
+            model = _real_mujoco.MjModel.from_xml_path(str(runner.MJCF))
+            lowest_bottom = min(
+                records[0]["foot_clearance_m"][leg] - model.geom(f"{leg}_foot").size[0]
+                for leg in runner.LEGS
+            )
+            self.assertAlmostEqual(lowest_bottom, 0.0, places=12)
+            self.assertAlmostEqual(result["initial_height_offset_m"], 0.000588354, places=9)
             self.assertAlmostEqual(
                 records[-1]["base_height_m"], result["final_base_height_m"], places=12
             )

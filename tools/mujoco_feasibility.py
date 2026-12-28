@@ -36,7 +36,6 @@ DYNAMICS = ROOT / "simulation" / "dynamics_params.json"
 CYCLE_S = 1.6          # CYCLE_MS in software/firmware/quadruped_nano
 SETTLE_S = 0.5
 CYCLES = 5
-INITIAL_BASE_HEIGHT_M = 0.095
 HIP_ZERO, KNEE_ZERO = 90.0, 65.0   # servo degrees at joint angle 0 (make_urdf.py)
 LEGS = ["FL", "FR", "RL", "RR"]
 
@@ -256,17 +255,23 @@ def main(argv=None):
     result["targets_outside_joint_range"] = bool(
         ((targets < limits[:, 0] - 1e-9) | (targets > limits[:, 1] + 1e-9)).any())
 
+    # Use the row-0 geom positions at the model's default base height.
+    foot_geom = [model.geom(f"{leg}_foot").id for leg in LEGS]
+    floor = model.geom("floor").id
+    floor_z = data.geom_xpos[floor, 2]
+    lowest_foot_bottom = min(data.geom_xpos[g, 2] - model.geom(g).size[0] for g in foot_geom)
+    height_offset = float(floor_z - lowest_foot_bottom)
+    result["initial_height_offset_m"] = height_offset
+
     mujoco.mj_resetData(model, data)
     data.qpos[jadr] = targets[0]
-    data.qpos[2] = INITIAL_BASE_HEIGHT_M
+    data.qpos[2] += height_offset
     data.ctrl[:] = (
         clamp_joint_targets(np, targets[0], limits)
         if args.clamp_targets else targets[0]
     )
     mujoco.mj_forward(model, data)
 
-    foot_geom = [model.geom(f"{l}_foot").id for l in LEGS]
-    floor = model.geom("floor").id
     steps = int(round((SETTLE_S + CYCLES * CYCLE_S) / model.opt.timestep))
     settle_steps = int(round(SETTLE_S / model.opt.timestep))
     foot_counts, non_foot_contact_points, sat = [], 0, 0
