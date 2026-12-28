@@ -2,12 +2,12 @@
 """Offline read-only analyser for a single MuJoCo trot feasibility result JSON.
 
 Implements the offline analyser specified in Section 3 of docs/TROT_DIAGNOSIS.md.
-Reads exactly one result JSON file (path passed as a CLI argument), performs
-schema validation, arithmetic cross-checks, and structured reporting on the
-already-recorded numbers, and emits deterministic plain-text or JSON output.
+Reads one result JSON file and optionally its per-step JSONL time series.
+Performs schema validation, arithmetic cross-checks, and structured reporting
+on the already-recorded numbers in deterministic plain-text or JSON output.
 
 Constraints:
-- Single-file, read-only input: never modifies the input file and never merges
+- Single-run, read-only input: never modifies the input files and never merges
   data across runs.
 - No simulation execution: never imports MuJoCo and never runs any simulation
   or gait binary.
@@ -30,6 +30,7 @@ import sys
 from typing import Any
 
 LEGS = ("FL", "FR", "RL", "RR")
+TILT_OBSERVATION_DEGREES = (45, 90)
 INT_RECONSTRUCTION_TOL = 1e-6
 FLOAT_CONSISTENCY_TOL = 1e-12
 
@@ -1072,6 +1073,21 @@ def format_text_report(report: dict[str, Any]) -> str:
     for lim in hyp["limitations"]:
         lines.append(f"  - {lim}")
 
+    if "timeseries_observations" in report:
+        observations = report["timeseries_observations"]
+        lines.extend(("", "6. Time-Series Observations (recorded steps)",
+                      f"  Input: {observations['input_file']}",
+                      f"  {observations['run_assumption']}"))
+        for degrees in TILT_OBSERVATION_DEGREES:
+            step = observations[f"first_step_tilt_exceeds_{degrees}_deg"]
+            event = "never" if step is None else f"first at step {step}"
+            lines.append(f"  Tilt exceeds {degrees} degrees: {event}")
+        step = observations["first_step_no_foot_contact_after_gait_start"]
+        event = "never" if step is None else f"first at step {step}"
+        lines.append(f"  No foot contact after gait start: {event}")
+        streak = observations["longest_actuator_saturation_streak_steps"]
+        lines.append(f"  Longest actuator saturation streak: {streak} steps")
+
     return "\n".join(lines) + "\n"
 
 
@@ -1094,12 +1110,68 @@ def analyse_result_file(path: Path | str) -> dict[str, Any]:
     return analyse_result(data, input_file=str(file_path))
 
 
+def analyse_timeseries(path: Path, gait_start_step: int) -> dict[str, Any]:
+    """Summarize events in one runner JSONL file in step order."""
+    first_tilt_steps: dict[int, int] = {}
+    first_no_contact = None
+    previous_step = -1
+    streak = longest_streak = 0
+    with path.open(encoding="utf-8") as rows:
+        for line_number, line in enumerate(rows, start=1):
+            location = f"{path}:{line_number}"
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{location}: Invalid JSON: {exc.msg}") from exc
+            if not isinstance(record, dict):
+                raise ValueError(f"{location}: Expected a JSON object")
+            step = record.get("step")
+            tilt = record.get("tilt_deg")
+            contacts = record.get("foot_contact")
+            saturated = record.get("actuator_saturated")
+            if not _is_int(step) or step <= previous_step:
+                raise ValueError(f"{location}: 'step' must be a non-negative, strictly increasing integer")
+            if not _is_finite_number(tilt):
+                raise ValueError(f"{location}: 'tilt_deg' must be a finite number")
+            if not isinstance(contacts, dict) or not all(_is_bool(contacts.get(leg)) for leg in LEGS):
+                raise ValueError(f"{location}: 'foot_contact' must contain a boolean for each leg")
+            if not _is_bool(saturated):
+                raise ValueError(f"{location}: 'actuator_saturated' must be a boolean")
+
+            for degrees in TILT_OBSERVATION_DEGREES:
+                if tilt > degrees:
+                    first_tilt_steps.setdefault(degrees, step)
+            if first_no_contact is None and step >= gait_start_step and not any(contacts[leg] for leg in LEGS):
+                first_no_contact = step
+            if step != previous_step + 1 or not saturated:
+                streak = 0
+            if saturated:
+                streak += 1
+                longest_streak = max(longest_streak, streak)
+            previous_step = step
+
+    return {
+        "input_file": str(path),
+        "run_assumption": "The summary and time series are assumed to be from the same run, as recorded by the caller.",
+        **{f"first_step_tilt_exceeds_{degrees}_deg": first_tilt_steps.get(degrees)
+           for degrees in TILT_OBSERVATION_DEGREES},
+        "first_step_no_foot_contact_after_gait_start": first_no_contact,
+        "longest_actuator_saturation_streak_steps": longest_streak,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Offline read-only analyser for a single MuJoCo trot feasibility result JSON "
             "(no simulation execution, no cross-run merging, no pass/fail verdict)."
         )
+    )
+    parser.add_argument(
+        "--timeseries",
+        metavar="PATH",
+        type=Path,
+        help="Path to the per-step JSONL from the same run as result_json.",
     )
     parser.add_argument(
         "result_json",
@@ -1119,6 +1191,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         report = analyse_result_file(args.result_json)
+        if args.timeseries is not None:
+            # Match the runner's first gait-controlled step, including rounding.
+            gait_start_step = round(report["accounting"]["hold_steps_raw"])
+            report["timeseries_observations"] = analyse_timeseries(args.timeseries, gait_start_step)
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

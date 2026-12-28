@@ -170,16 +170,15 @@ servo force/velocity limits, lag, contact properties, or inertias.
 
 > **Implemented** in [trot_result_analyser.py](../tools/trot_result_analyser.py)
 > (tests in [test_trot_result_analyser.py](../tools/test_trot_result_analyser.py)).
-> This section specifies a standalone, read-only offline analyser that consumes
-> only an existing result JSON file. It never invokes MuJoCo, never compiles or
-> runs `software/gait.cpp`, and never runs new simulations.
+> This section describes analysis of the existing result JSON. Section 4 covers
+> the optional time-series input. The analyser reads recorded data offline.
 
 ### Scope and constraints
 
-- **Single-file, read-only input:** Reads exactly one result JSON matching the
+- **Single-run, read-only input:** Reads one result JSON matching the
   schema of
   [mujoco_feasibility_result.json](../simulation/mujoco_feasibility_result.json).
-  It does not accept or merge multiple run files.
+  The optional time series must come from the same run.
 - **No simulation execution:** Performs only schema validation, arithmetic
   cross-checks, and structured reporting on already-recorded numbers.
 - **No pass/fail criteria:** Emits descriptive facts, explicitly labeled
@@ -389,11 +388,19 @@ could be added in a future extension:
 | **Actuators** (all 8 actuators) | Applied force/torque `actuator_force` (N m), per-actuator force-limit saturation boolean | Identifies which specific joint(s) saturate first, complementing the implemented any-actuator `actuator_saturated` boolean. |
 | **Contacts** (4 feet + non-foot bodies) | Foot vertical height/gap relative to floor `z_foot` (m), foot ground-reaction normal force (N) and tangential force (N), `non_foot_floor_contact_count`, and identifier of non-foot body/geom contacting the floor | Separates hold-phase bouncing/chatter or micro-clearance from gait-onset slip/liftoff and identifies the exact step of first non-foot body touchdown alongside the implemented `foot_contact` booleans. |
 
-### Intended offline use (no pass/fail criteria)
+### Offline time-series observations (Implemented)
 
-- **Event-order analysis:** Using the emitted JSONL time series, an offline
-  pass can inspect the earliest step index of foot-contact loss, actuator
-  saturation, base height drop, and tilt divergence (and, if extended later,
-  joint-limit exceedance and non-foot floor contact) to determine which
-  mechanism precedes the fall rather than follows it. No pass/fail thresholds
-  are defined.
+```sh
+python3 tools/trot_result_analyser.py summary.json --timeseries steps.jsonl
+```
+
+The analyser reports that it assumes the caller recorded both files from the
+same run. It reads the gait start step from the summary using the runner's
+`round(settle_s / timestep_s)` calculation. The first step under gait control
+counts toward the first observation of zero foot contacts. The report also gives
+the first zero-based step with tilt strictly above 45° and 90°, and the longest
+streak of consecutive recorded step indices with any actuator saturated, across
+hold and gait. It reports `never` for events absent from the recorded steps.
+With `--format json`, absent events appear as `null` in `timeseries_observations`.
+The saturation streak is zero if no recorded step has a saturated actuator.
+These observations carry no pass/fail verdict.
