@@ -492,6 +492,16 @@ class CliParsingTest(unittest.TestCase):
         self.assertFalse(args.clamp_targets)
         self.assertEqual(args.servo_limit_scale, 1.0)
         self.assertIsNone(args.duty)
+        self.assertEqual(args.actuator_model, "pd")
+
+    def test_actuator_model_choices_and_gain_scale_validation(self):
+        for mode in ("pd", "lag"):
+            self.assertEqual(runner.parse_args(["--actuator-model", mode]).actuator_model, mode)
+        for flags in (["other"], ["lag", "--kp-scale", "2"], ["lag", "--kv-scale", "2"]):
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    runner.parse_args(["--actuator-model", *flags])
+                self.assertEqual(exc.exception.code, 2)
 
     def test_duty_accepts_stance_fractions(self):
         for value in ("0.60", "0.65", "1"):
@@ -546,6 +556,72 @@ class CliParsingTest(unittest.TestCase):
             timeout=30,
         )
         self.assertEqual(proc.returncode, 2)
+
+
+class LagActuatorTest(unittest.TestCase):
+    def test_explicit_pd_preserves_default_output_bytes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result, series = (Path(tmpdir) / name for name in ("summary.json", "steps.jsonl"))
+            flags = ["--timeseries", str(series)]
+            code, default_stdout = _run_stubbed(flags, SAMPLE_SCRIPT, result)
+            self.assertEqual(code, 0)
+            default_bytes = (result.read_bytes(), series.read_bytes())
+
+            code, pd_stdout = _run_stubbed(
+                [*flags, "--actuator-model", "pd"], SAMPLE_SCRIPT, result
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual((result.read_bytes(), series.read_bytes()), default_bytes)
+            self.assertEqual(pd_stdout, default_stdout)
+
+    @unittest.skipIf(_real_mujoco is None or _real_numpy is None,
+                     "mujoco and numpy packages not installed")
+    def test_lag_drives_joint_error_with_rate_and_torque_limits(self):
+        # A fixed, initially matched pose. Inject position errors of both signs
+        # after the first step to exercise proportional and rate-limited requests.
+        params, rows = _synthetic_trajectory()
+        trajectory = (params, [rows[0]])
+        errors = _real_numpy.array([0.1, -0.1, 1.2, -1.2] * 2)
+        expected_rate = _real_numpy.clip(errors / 0.1, -math.pi / 0.3, math.pi / 0.3)
+        mj_step = _real_mujoco.mj_step
+        samples = []
+
+        def record_step(model, data):
+            request = data.ctrl.copy()
+            mj_step(model, data)
+            if not samples:
+                data.qpos[7:] = -errors
+                data.qvel[:] = 0
+            samples.append((request, data.actuator_force.copy(), data.qpos[7:].copy()))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = Path(tmpdir) / "lag.json"
+            series = Path(tmpdir) / "lag.jsonl"
+            with mock.patch.object(runner, "LAG_RESULT", result), \
+                    mock.patch.object(runner, "host_trajectory", return_value=trajectory), \
+                    mock.patch.object(runner, "SETTLE_S", 0.001), \
+                    mock.patch.object(runner, "CYCLES", 0), \
+                    mock.patch.object(_real_mujoco, "mj_step", side_effect=record_step), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = runner.main(["--actuator-model", "lag", "--timeseries", str(series)])
+            self.assertEqual(code, 0)
+            summary = json.loads(result.read_text())
+            self.assertIsNone(summary["step_error"])
+            self.assertEqual(summary["actuator_model"], "lag")
+            self.assertEqual(summary["steps_completed"], 2)
+            _real_numpy.testing.assert_allclose(samples[0][0], 0)
+            request, force, joint_angles = samples[1]
+            _real_numpy.testing.assert_allclose(request, expected_rate)
+            _real_numpy.testing.assert_allclose(
+                force, _real_numpy.clip(0.1 * expected_rate, -0.177, 0.177)
+            )
+            self.assertLess(float(_real_numpy.abs(joint_angles).max()), max(errors))
+            self.assertAlmostEqual(summary["max_joint_tracking_error_rad"],
+                                   max(float(_real_numpy.abs(sample[2]).max())
+                                       for sample in samples))
+            self.assertEqual(summary["fraction_steps_with_saturated_actuator"], 0.5)
+            self.assertEqual([json.loads(line)["actuator_saturated"]
+                              for line in series.read_text().splitlines()], [False, True])
 
 
 class DutyOverrideTest(unittest.TestCase):
