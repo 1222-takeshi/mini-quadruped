@@ -624,6 +624,7 @@ def _build_missing_data_checklist(
 ) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     missing_keys: list[str] = []
+    physical_missing_keys: list[str] = []
     captured_keys: list[str] = []
     physical_required_total = 0
     physical_captured_count = 0
@@ -665,6 +666,7 @@ def _build_missing_data_checklist(
             missing_keys.append(key)
             if is_physical:
                 physical_missing_count += 1
+                physical_missing_keys.append(key)
             if candidates:
                 rejected = candidates[-1]
                 if rejected["provenance"] == "dry_run_value":
@@ -706,6 +708,7 @@ def _build_missing_data_checklist(
         "physical_required_total": physical_required_total,
         "physical_captured_count": physical_captured_count,
         "physical_missing_count": physical_missing_count,
+        "physical_missing_keys": physical_missing_keys,
         "captured_keys": captured_keys,
         "missing_keys": missing_keys,
         "items": items,
@@ -720,8 +723,13 @@ def _render_missing_data_md(checklist: dict[str, Any], mode: str) -> str:
         f"- Required fields: {checklist['required_total']}",
         f"- Captured: {checklist['captured_count']}",
         f"- Missing: {checklist['missing_count']}",
-        "",
     ]
+    if checklist["physical_required_total"] > 0:
+        lines.append(
+            f"- Physical fields still needed: "
+            f"{checklist['physical_missing_count']}/{checklist['physical_required_total']}"
+        )
+    lines.append("")
     if checklist["required_total"] == 0:
         lines.append("No required fields declared in the session plan.")
         return "\n".join(lines) + "\n"
@@ -734,11 +742,30 @@ def _render_missing_data_md(checklist: dict[str, Any], mode: str) -> str:
     if not missing_items:
         lines.append("None — all plan-required fields were captured.")
     else:
-        for item in missing_items:
-            lines.append(
-                f"- [ ] `{item['key']}` (`{item['source']}`): "
-                f"{item['description']} — *reason: {item['reason']}*"
-            )
+        physical_missing = [
+            item for item in missing_items if item["source"] == "physical_action"
+        ]
+        other_missing = [
+            item for item in missing_items if item["source"] != "physical_action"
+        ]
+        if physical_missing:
+            lines.append(f"### Physical fields still needed ({len(physical_missing)})")
+            lines.append("")
+            for item in physical_missing:
+                lines.append(
+                    f"- [ ] `{item['key']}` (`{item['source']}`): "
+                    f"{item['description']} — *reason: {item['reason']}*"
+                )
+        if other_missing:
+            if physical_missing:
+                lines.append("")
+            lines.append(f"### Other missing fields ({len(other_missing)})")
+            lines.append("")
+            for item in other_missing:
+                lines.append(
+                    f"- [ ] `{item['key']}` (`{item['source']}`): "
+                    f"{item['description']} — *reason: {item['reason']}*"
+                )
 
     lines.extend(["", "## Captured", ""])
     if not captured_items:
@@ -751,6 +778,84 @@ def _render_missing_data_md(checklist: dict[str, Any], mode: str) -> str:
                 f"provenance `{item['provenance']}`)"
             )
     return "\n".join(lines) + "\n"
+
+
+def _determine_next_action(
+    *,
+    mode: str,
+    status: str,
+    preflight_results: list[dict[str, Any]],
+    checklist: dict[str, Any],
+    out_dir: Path,
+    hils_log_written: bool,
+    strict_required_fields: bool,
+    halted: bool,
+) -> str:
+    failed_preflight = [pf["check"] for pf in preflight_results if not pf["passed"]]
+    if failed_preflight:
+        return (
+            "Fix failed preflight check(s) ("
+            + ", ".join(failed_preflight)
+            + ") and re-run the session plan."
+        )
+    if status == "ABORTED":
+        return "Resolve the safety issue at the aborted pause stage, then re-run when safe."
+    if status == "FAIL":
+        if not halted and strict_required_fields and checklist["missing_count"] > 0:
+            if mode == "dry-run" and checklist["physical_missing_count"] > 0:
+                return (
+                    "Run on real hardware with --port <port> --i-understand-real-hardware "
+                    f"to capture the {checklist['physical_missing_count']} missing physical "
+                    "field(s) listed in missing_data.md."
+                )
+            return (
+                f"Capture the {checklist['missing_count']} missing required field(s) "
+                "listed in missing_data.md and re-run."
+            )
+        return (
+            "Inspect the failed serial step in transcript.jsonl "
+            "(check USB connection, port, and firmware reply) and re-run."
+        )
+
+    if mode == "dry-run":
+        if checklist["physical_missing_count"] > 0:
+            return (
+                "Run on real hardware with --port <port> --i-understand-real-hardware "
+                f"to capture the {checklist['physical_missing_count']} missing physical "
+                "field(s) listed in missing_data.md."
+            )
+        if checklist["missing_count"] > 0:
+            return (
+                "Run on real hardware with --port <port> --i-understand-real-hardware "
+                f"to capture the {checklist['missing_count']} missing required "
+                "field(s) listed in missing_data.md."
+            )
+        return (
+            "Run on real hardware with --port <port> --i-understand-real-hardware "
+            "when the bench is ready."
+        )
+
+    if checklist["physical_missing_count"] > 0:
+        return (
+            f"Measure and record the {checklist['physical_missing_count']} remaining "
+            "physical field(s) listed in missing_data.md before applying captures."
+        )
+    if checklist["missing_count"] > 0:
+        return (
+            f"Record the {checklist['missing_count']} remaining missing field(s) "
+            "listed in missing_data.md before applying captures."
+        )
+    if checklist["physical_captured_count"] > 0:
+        return (
+            "Apply captured physical measurements to the profile with: "
+            f"python3 tools/profile_apply_captures.py {out_dir / 'missing_data.json'}"
+        )
+    if hils_log_written:
+        return (
+            "Verify the recorded HILS log with: "
+            f"python3 tools/hils_log_replay.py {out_dir / 'hils_log.jsonl'} --check"
+        )
+    return "Review summary.md and transcript.jsonl for this session."
 
 
 def _render_summary_md(summary: dict[str, Any]) -> str:
@@ -767,6 +872,9 @@ def _render_summary_md(summary: dict[str, Any]) -> str:
             "- Hardware note: Dry-run executed against `MockNano` only. "
             "No real serial port was opened and no physical actions were performed."
         )
+
+    if summary.get("next_action"):
+        lines.extend(["", "## Next Action", "", summary["next_action"]])
 
     lines.extend(
         [
@@ -794,6 +902,24 @@ def _render_summary_md(summary: dict[str, Any]) -> str:
             f"- Stages skipped after failure/abort: {counts['stages_skipped']}",
             f"- Required fields captured: {counts['required_captured']}/{counts['required_total']}",
             f"- Required fields missing: {counts['required_missing']}",
+        ]
+    )
+    if counts.get("physical_required_total", 0) > 0:
+        lines.append(
+            f"- Physical fields captured: "
+            f"{counts['physical_captured']}/{counts['physical_required_total']}"
+        )
+        missing_phys = summary.get("missing_physical_fields", [])
+        if missing_phys:
+            keys_fmt = ", ".join(f"`{key}`" for key in missing_phys)
+            lines.append(
+                f"- Physical fields still needed: {counts['physical_missing']} ({keys_fmt})"
+            )
+        else:
+            lines.append("- Physical fields still needed: 0")
+
+    lines.extend(
+        [
             "",
             "## Artifacts",
             "",
@@ -1045,6 +1171,12 @@ def run_session(
                             )
                         else:
                             capture_notes[key] = "physical action not performed in dry-run"
+                    capture_keys = [cap["key"] for cap in stage.get("captures", [])]
+                    if capture_keys:
+                        out(
+                            "  Captures (not collected in dry-run): "
+                            + ", ".join(capture_keys)
+                        )
                     out("  DRY-RUN PAUSE: auto-acknowledged (no hardware action performed)")
                     add_entry(
                         stage_id=stage_id,
@@ -1382,6 +1514,17 @@ def run_session(
         status = "PASS"
         exit_code = 0
 
+    next_action = _determine_next_action(
+        mode=mode,
+        status=status,
+        preflight_results=preflight_results,
+        checklist=checklist,
+        out_dir=out_dir,
+        hils_log_written=hils_log_written,
+        strict_required_fields=strict_required_fields,
+        halted=halted,
+    )
+
     summary: dict[str, Any] = {
         "schema": "session-summary",
         "schema_version": 1,
@@ -1391,11 +1534,13 @@ def run_session(
         "status": status,
         "exit_code": exit_code,
         "failure_reason": failure_reason,
+        "next_action": next_action,
         "preflight": preflight_results,
         "counts": counts,
         "captured_fields": captured_fields_summary,
         "capture_provenance": capture_provenance_summary,
         "missing_required_fields": checklist["missing_keys"],
+        "missing_physical_fields": checklist["physical_missing_keys"],
         "artifacts": {
             "transcript": transcript_path.name,
             "hils_log": hils_log_path.name if hils_log_written else None,
@@ -1423,12 +1568,23 @@ def run_session(
     )
     summary_md_path.write_text(_render_summary_md(summary), encoding="utf-8")
 
+    phys_suffix = (
+        f" (physical={checklist['physical_missing_count']}/{checklist['physical_required_total']})"
+        if checklist["physical_required_total"] > 0
+        else ""
+    )
     out(
         f"\n=== Summary: {status} | preflight="
         f"{sum(1 for pf in preflight_results if pf['passed'])}/{len(preflight_results)} "
         f"| serial={counts['serial_passed']} pass, {counts['serial_failed']} fail "
-        f"| missing_data={checklist['missing_count']}/{checklist['required_total']} ==="
+        f"| missing_data={checklist['missing_count']}/{checklist['required_total']}{phys_suffix} ==="
     )
+    if checklist["physical_missing_keys"]:
+        out(
+            f"Physical fields still needed ({checklist['physical_missing_count']}): "
+            + ", ".join(checklist["physical_missing_keys"])
+        )
+    out(f"Next action: {next_action}")
     out(f"Artifacts written to: {out_dir}")
 
     return {

@@ -6,6 +6,39 @@ mock (`tools/nano_serial_mock.py`) and records a canonical HILS log
 (`tools/hils_log.py`). Real serial mode is implemented behind an explicit
 two-flag safety gate and has not been tested against hardware.
 
+## Session kit
+
+Use `session_plans/session1_arrival_inspection.json` to rehearse or run the
+arrival inspection end to end.
+
+Dry-run rehearsal (no hardware):
+
+```sh
+python3 tools/session_runner.py session_plans/session1_arrival_inspection.json --dry-run --output-dir session1_arrival_rehearsal
+```
+
+Real run on arrival day (replace `<port>`, for example `/dev/ttyUSB0`):
+
+```sh
+python3 tools/session_runner.py session_plans/session1_arrival_inspection.json --port <port> --i-understand-real-hardware --output-dir session1_arrival
+```
+
+Have on the desk (from [SESSION1.md](SESSION1.md)):
+
+- **Parts:** 10x MG90S servos (8 active + 2 spares) with horns and screws,
+  Arduino Nano (clone) + USB cable (mini-B), PCA9685 16ch board, 2S Li-Ion
+  (7.4 V) pack + UBEC (5–6 V) + jumper leads.
+- **Tools:** servo tester, digital calipers/ruler, small Phillips screwdriver,
+  stand or block (tall enough to hold the robot with feet clear of the desk),
+  printed CAD v1 frame + M3 fasteners per [ASSEMBLY.md](ASSEMBLY.md) (for
+  Sections 2–3).
+- **Host:** PC with `arduino-cli`, a 9600 bps serial terminal, and this repo
+  checked out.
+- **Power rules:** follow [BRINGUP.md](BRINGUP.md#power-and-safety-rules-all-stages)
+  throughout — never power servos from the Nano 5 V pin or USB; tie Nano,
+  PCA9685 logic, and UBEC grounds together; keep the battery disconnected while
+  wiring.
+
 ## Operator Flow and Responsibility Split
 
 The runner is designed around a strict separation of duties so a bench session
@@ -93,10 +126,12 @@ What happens during `--dry-run`:
      Any prior `hils_log.jsonl` in `--output-dir` is removed at session start so
      a failed or aborted rerun cannot leave a stale log behind.
    - `missing_data.md` and `missing_data.json` — checklist of every
-     `required_fields` entry in the plan, separating missing fields (with
-     reason) from captured fields (with value, stage, and step).
-   - `summary.md` and `summary.json` — overall status, mode, preflight table,
-     step counts, captured values, and artifact filenames.
+     `required_fields` entry in the plan, putting missing `physical_action`
+     fields first (with reason) ahead of other missing fields and captured
+     fields (with value, stage, and step).
+   - `summary.md` and `summary.json` — overall status, mode, single next
+     action, preflight table, step counts (including physical fields still
+     needed), captured values, and artifact filenames.
 
 Pass `--strict-required-fields` to exit with code `1` if any `required_fields`
 entry remains uncaptured at the end of a run.
