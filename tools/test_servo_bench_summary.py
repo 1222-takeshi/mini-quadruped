@@ -200,6 +200,11 @@ class BenchDryRunAndSummaryE2ETest(unittest.TestCase):
             self.assertIn("observed_direction (operator_note)", text_res.stdout)
             self.assertIn("visible_lag_or_overshoot (operator_note)", text_res.stdout)
             self.assertIn("hold_drift (operator_note)", text_res.stdout)
+            # Dry-run artefacts must be labelled, not presented as bench data.
+            self.assertIn("DRY-RUN LOG", text_res.stdout)
+            self.assertIn("uniform at 10 ms", text_res.stdout)
+            self.assertIn("'present' [simulated]", text_res.stdout)
+            self.assertTrue(any("DRY-RUN LOG" in n for n in data["notes"]))
 
     def test_simulated_real_mode_with_partial_operator_captures(self):
         """Real-mode HILS logs omit servo_cmd/pca9685; summary must still work cleanly."""
@@ -244,6 +249,8 @@ class BenchDryRunAndSummaryE2ETest(unittest.TestCase):
                 for item in summary["captures"]["captured_fields"]
             }
             self.assertEqual(captured_map["observed_direction"], "+1 matches model")
+            # Hardware logs carry no dry-run notes.
+            self.assertFalse(any("DRY-RUN" in n for n in summary["notes"]))
             self.assertEqual(
                 captured_map["visible_lag_or_overshoot"],
                 "slight lag on +20 step, no overshoot",
@@ -251,6 +258,48 @@ class BenchDryRunAndSummaryE2ETest(unittest.TestCase):
 
 
 class SyntheticSummaryUnitTest(unittest.TestCase):
+    def test_mock_notes_reflect_injected_fault_and_observed_gaps(self):
+        healthy = {"boot": "present", "write_failures": 0, "last_channel": -1}
+        faulty = {"boot": "present", "write_failures": 8, "last_channel": 7}
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = _write_hils(
+                Path(tmp) / "fault_mock.jsonl",
+                [
+                    {"timestamp_ms": 0, "command": "n", "reply": "neutral", "pca9685": healthy},
+                    {"timestamp_ms": 60, "command": "s 0 56.5", "reply": "set", "pca9685": faulty},
+                    {"timestamp_ms": 120, "command": "i", "pca9685": faulty,
+                     "reply": "pca9685 boot=present write_failures=8 last_channel=7"},
+                ],
+                source=sbs.MOCK_SOURCE,
+            )
+            notes = "\n".join(sbs.summarise_hils_log(log_path)["notes"])
+        self.assertIn("simulated", notes)
+        self.assertIn("uniform at 60 ms", notes)
+        self.assertIn("max write_failures=8", notes)
+        self.assertIn("last_channel=7", notes)
+        self.assertNotIn("10 ms", notes)
+        self.assertNotIn("healthy", notes)
+        self.assertNotIn("write_failures=0", notes)
+
+    def test_unequal_gaps_with_interleaved_fault_marker_make_no_clock_claim(self):
+        # Fixed 10 ms clock: the fault-marker record consumes a tick, so the
+        # gaps between commands are 10 and 20 ms.
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = _write_hils(
+                Path(tmp) / "interleaved.jsonl",
+                [
+                    {"timestamp_ms": 0, "command": "n", "reply": "neutral"},
+                    {"timestamp_ms": 10, "command": "i", "reply": "ok"},
+                    {"timestamp_ms": 20, "faults": [hlog.fault_marker("tick_delay", delay_ms=25)]},
+                    {"timestamp_ms": 30, "command": "n", "reply": "neutral"},
+                ],
+                source=sbs.MOCK_SOURCE,
+            )
+            notes = "\n".join(sbs.summarise_hils_log(log_path)["notes"])
+        self.assertIn("vary from 10 to 20 ms", notes)
+        self.assertNotIn("not a uniform", notes)
+        self.assertNotIn("clock is not", notes)
+
     def test_multichannel_counts_invalid_s_faults_and_timing_gaps(self):
         with tempfile.TemporaryDirectory() as tmp:
             log_path = _write_hils(

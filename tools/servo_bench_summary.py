@@ -437,7 +437,77 @@ def summarise_hils_log(
         "counts": counts,
         "timing_gaps": timing,
         "captures": captures,
+        "notes": _build_notes(sources, captures, records, timing),
     }
+
+
+MOCK_SOURCE = "nano_serial_mock"
+
+
+def _fmt_gap(value: float) -> str:
+    return f"{int(value)}" if value == int(value) else f"{value:g}"
+
+
+def _clock_note(timing: dict[str, Any]) -> str:
+    if not timing["gap_count"]:
+        return "no command gaps are present, so the log carries no clock evidence."
+    lo, hi = timing["min_ms"], timing["max_ms"]
+    if lo == hi:
+        return (
+            f"observed command gaps are uniform at {_fmt_gap(lo)} ms "
+            f"({timing['gap_count']} gaps), consistent with a fixed synthetic clock step."
+        )
+    return (
+        f"observed command gaps vary from {_fmt_gap(lo)} to {_fmt_gap(hi)} ms "
+        f"({timing['gap_count']} gaps)."
+    )
+
+
+def _pca_note(records: list[dict[str, Any]]) -> str:
+    snaps = [rec["pca9685"] for rec in records if rec.get("pca9685") is not None]
+    if not snaps:
+        return "no pca9685 status snapshots are recorded, so controller health is unknown."
+    boots = sorted({snap["boot"] for snap in snaps})
+    worst = max(snaps, key=lambda snap: snap["write_failures"])
+    max_failures = worst["write_failures"]
+    if max_failures > 0 or boots != ["present"]:
+        return (
+            f"recorded PCA9685 status shows a fault or unverified controller: "
+            f"boot={'/'.join(boots)}, max write_failures={max_failures}"
+            + (f" (last_channel={worst['last_channel']})" if max_failures > 0 else "")
+            + f" across {len(snaps)} snapshots."
+        )
+    return (
+        f"all {len(snaps)} recorded PCA9685 snapshots report boot=present "
+        "write_failures=0."
+    )
+
+
+def _build_notes(
+    sources: list[str],
+    captures: dict[str, Any],
+    records: list[dict[str, Any]],
+    timing: dict[str, Any],
+) -> list[str]:
+    """Interpretation notes so dry-run artefacts are not read as bench results."""
+    notes: list[str] = []
+    if MOCK_SOURCE in sources:
+        notes.append(
+            "DRY-RUN LOG (source nano_serial_mock): all data is simulated, not bench "
+            "evidence; command gaps say nothing about real timing or servo settling, "
+            "and operator pauses are not represented."
+        )
+        notes.append("DRY-RUN LOG: clock: " + _clock_note(timing))
+        notes.append(
+            "DRY-RUN LOG: PCA9685 (mock replies, not hardware): " + _pca_note(records)
+        )
+    notes.append(
+        "`n`/`c` command all 8 channels, so every channel's total_writes includes "
+        "them; only channels with `s` commands were individually targeted."
+    )
+    if any(f.get("simulated") for f in captures["captured_fields"]):
+        notes.append("Captured values marked [simulated] came from the mock, not hardware.")
+    return notes
 
 
 def _fmt_ms(value: float | None) -> str:
@@ -533,7 +603,12 @@ def format_text(summary: dict[str, Any]) -> str:
         lines.append("  Captured:")
         for item in captures["captured_fields"]:
             src = item.get("source") or "unknown"
-            lines.append(f"    - {item['key']} ({src}) = {item['value']!r}")
+            tag = " [simulated]" if item.get("simulated") else ""
+            lines.append(f"    - {item['key']} ({src}) = {item['value']!r}{tag}")
+
+    if summary.get("notes"):
+        lines.extend(["", "Notes:"])
+        lines.extend(f"  - {note}" for note in summary["notes"])
 
     return "\n".join(lines) + "\n"
 

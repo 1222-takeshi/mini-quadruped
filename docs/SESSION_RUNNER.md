@@ -298,6 +298,16 @@ When `session_output/missing_data.json` sits beside `session_output/hils_log.jso
 the summary tool loads it automatically; pass `--missing-data` or `--plan` to
 override, or `--format json` for machine-readable output.
 
+Reading a dry-run summary: the mock log is simulated data with no operator
+pauses, so timing gaps and serial-captured values are rehearsal artefacts. The
+`Notes:` section derives its clock and PCA9685 statements from the log itself
+(observed command gaps and recorded `pca9685` snapshots), so a fault-injected
+or differently-paced mock log is described as such. The summary
+labels them in its `Notes:` section and marks mock-captured values
+`[simulated]`. Known limitation: the step stage sends all 7 `s 0 <deg>`
+commands back-to-back (the plan has no dwell), so on hardware the servo may not
+settle between steps; the real log's command gaps show how fast they went.
+
 ## Tests
 
 Run the session runner test suite (dry-run end-to-end, real-hardware refusal
