@@ -627,6 +627,152 @@ Tilt first exceeded 45° at step **1773** (0.8870 s) and 90° at step **1930**
 (0.9655 s). Steps are zero-based and times are post-step. The model tipped
 past horizontal during gait and ended at **93.83°** from upright.
 
+## 10. Gait-Phase Analysis After the Geometry Fixes
+
+**Scope and caveat.** This section re-reads two committed runs. It adds no
+simulation. The runs are the [foot-plane fix](../simulation/foot_plane_fix/default.json)
+(sections 7–8) and the [spawn-height fix](../simulation/spawn_height_fix/default.json)
+(section 9). In the gait phase (steps 1000–16999) at least one actuator was
+saturated on **99.23%** of steps in the first run and **100%** in the second.
+Whole-run fractions are lower or equal (93.39% and 99.96%) because the first
+run's hold was not saturated. With saturation that high, the recorded motion
+reflects the saturated controller more than the commanded gait. The phase
+conclusions below describe the model as configured, with the assumed 0.177 N·m
+cap and PD controller. They are not conclusions about the gait design.
+
+**Method.** `tools/trot_result_analyser.py` gained `--phase-bins N` (needs
+`--timeseries`), implemented by `analyse_gait_phase`. With N = 40 (the
+trajectory's `steps_per_cycle`), a 1.6 s cycle is 3,200 simulation steps, so
+one phase bin is 80 steps (0.04 s). Phase is counted from the first
+gait-controlled step (1000), which is where the runner starts the trajectory.
+The leg phase offsets (FL 0.0, FR 0.5, RL 0.5, RR 0.0) are supplied to the
+analyser as configuration. The result files do not record them. Contact
+fractions are the share of steps in a bin with that foot in contact. They are
+indexed by body phase (the bin) and by each leg's own phase (the bin shifted
+by its offset), and both are in the JSON output. The tables below use body
+phase and only the **first cycle** (80 steps per bin). The tilt onset is the start of the final run of non-decreasing
+per-bin mean tilt that ends in the bin holding the first step above 45°.
+
+```sh
+python3 tools/trot_result_analyser.py simulation/spawn_height_fix/default.json \
+  --timeseries simulation/spawn_height_fix/default.jsonl --phase-bins 40
+```
+
+### Spawn-height fix run
+
+Tilt first exceeded 45° at step 1773, in bin 9 of cycle 0 (phase 0.225). The
+monotone run of bin means starts in **bin 0, phase 0.000**, the first gait bin,
+and covers 10 bins. The run reaches back to the gait start, so the analysis
+window limits where it begins. Bin 0's mean tilt is 0.69° and the tilt at the
+last hold step is 0.75°. The tilt was already not at zero during the hold,
+when 99.4% of hold steps had a saturated actuator. The analysis cannot say
+that growth began at the transition to gait.
+
+Bins 13–39 of cycle 0 (the model is already past 100°) have no foot contact.
+
+| Bin | Phase | Mean tilt (°) | FL | FR | RL | RR |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0.000 | 0.69 | 0.163 | 0.312 | 0.138 | 0.463 |
+| 1 | 0.025 | 1.00 | 0.000 | 0.400 | 0.338 | 0.013 |
+| 2 | 0.050 | 4.41 | 0.000 | 0.575 | 0.000 | 0.000 |
+| 3 | 0.075 | 7.41 | 0.212 | 0.575 | 0.000 | 0.000 |
+| 4 | 0.100 | 8.49 | 0.300 | 0.650 | 0.000 | 0.000 |
+| 5 | 0.125 | 10.89 | 0.175 | 0.812 | 0.000 | 0.000 |
+| 6 | 0.150 | 15.31 | 0.000 | 0.275 | 0.000 | 0.000 |
+| 7 | 0.175 | 19.68 | 0.000 | 0.450 | 0.000 | 0.000 |
+| 8 | 0.200 | 28.01 | 0.000 | 0.225 | 0.000 | 0.000 |
+| 9 | 0.225 | 42.37 | 0.000 | 0.163 | 0.000 | 0.000 |
+| 10 | 0.250 | 63.52 | 0.000 | 0.013 | 0.000 | 0.000 |
+| 11 | 0.275 | 86.78 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 12 | 0.300 | 102.63 | 0.000 | 0.000 | 0.000 | 0.000 |
+
+Over the whole 40-bin first cycle the mean contact fraction per leg is
+FL 0.0212, FR 0.1113, RL 0.0119 and RR 0.0119. Over all five cycles it is
+FL 0.0043, FR 0.0222, RL 0.0024 and RR 0.0024, matching the summary's
+gait fractions. Later cycles carry no contact because the model has tipped.
+
+### Foot-plane fix run
+
+Tilt first exceeded 45° at step 3682, in bin 33 of cycle 0 (phase 0.825). Tilt
+is not monotone early. It rose to a bin mean of 14.4° at bin 9, fell back to
+0.6° by bin 22, and rose again. The final monotone run begins in **bin 22,
+phase 0.550** (step 2760, mean tilt 0.61°) and covers 12 bins. Bin means then
+pass 5.65° (bin 28), 29.3° (bin 32) and 44.6° (bin 33). Between bins 23 and 27
+no foot has more than 0.075 contact fraction, and from bin 32 on there is none.
+The early excursion coincides with FR and RR carrying the contact in bins 8–11,
+with RL lifted throughout and FL touching only in bin 10.
+
+| Bin | Phase | Mean tilt (°) | FL | FR | RL | RR |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0.000 | 0.12 | 1.000 | 1.000 | 1.000 | 1.000 |
+| 1 | 0.025 | 0.41 | 1.000 | 0.475 | 1.000 | 1.000 |
+| 2 | 0.050 | 2.08 | 0.100 | 0.000 | 0.200 | 0.512 |
+| 3 | 0.075 | 4.38 | 0.025 | 0.000 | 0.175 | 0.163 |
+| 4 | 0.100 | 3.34 | 0.000 | 0.000 | 0.212 | 0.000 |
+| 5 | 0.125 | 0.90 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 6 | 0.150 | 4.14 | 0.438 | 0.000 | 0.000 | 0.000 |
+| 7 | 0.175 | 8.69 | 0.312 | 0.300 | 0.000 | 0.000 |
+| 8 | 0.200 | 13.30 | 0.000 | 0.725 | 0.000 | 0.275 |
+| 9 | 0.225 | 14.39 | 0.000 | 0.650 | 0.000 | 0.562 |
+| 10 | 0.250 | 13.72 | 0.487 | 0.575 | 0.000 | 0.388 |
+| 11 | 0.275 | 13.07 | 0.113 | 0.537 | 0.000 | 0.287 |
+| 12 | 0.300 | 11.69 | 0.000 | 0.000 | 0.000 | 0.487 |
+| 13 | 0.325 | 8.51 | 0.163 | 0.000 | 0.000 | 0.600 |
+| 14 | 0.350 | 6.03 | 0.613 | 0.000 | 0.000 | 0.588 |
+| 15 | 0.375 | 6.35 | 0.388 | 0.000 | 0.000 | 0.575 |
+| 16 | 0.400 | 8.99 | 0.000 | 0.000 | 0.000 | 0.588 |
+| 17 | 0.425 | 7.33 | 0.000 | 0.000 | 0.000 | 0.263 |
+| 18 | 0.450 | 4.36 | 0.237 | 0.000 | 0.013 | 0.388 |
+| 19 | 0.475 | 2.73 | 0.087 | 0.225 | 0.050 | 0.312 |
+| 20 | 0.500 | 0.88 | 0.050 | 0.550 | 0.000 | 0.188 |
+| 21 | 0.525 | 1.91 | 0.613 | 0.188 | 0.000 | 0.325 |
+| 22 | 0.550 | 0.61 | 0.175 | 0.200 | 0.087 | 0.075 |
+| 23 | 0.575 | 0.79 | 0.000 | 0.000 | 0.075 | 0.000 |
+| 24 | 0.600 | 1.39 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 25 | 0.625 | 1.51 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 26 | 0.650 | 1.61 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 27 | 0.675 | 2.77 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 28 | 0.700 | 5.65 | 0.425 | 0.225 | 0.000 | 0.000 |
+| 29 | 0.725 | 9.99 | 0.325 | 0.525 | 0.013 | 0.000 |
+| 30 | 0.750 | 14.27 | 0.000 | 0.000 | 0.500 | 0.000 |
+| 31 | 0.775 | 19.96 | 0.000 | 0.000 | 0.325 | 0.000 |
+| 32 | 0.800 | 29.26 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 33 | 0.825 | 44.62 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 34 | 0.850 | 63.86 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 35 | 0.875 | 86.80 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 36 | 0.900 | 107.06 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 37 | 0.925 | 121.05 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 38 | 0.950 | 132.52 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 39 | 0.975 | 139.37 | 0.000 | 0.000 | 0.000 | 0.000 |
+
+Mean first-cycle contact fraction per leg over all 40 bins is FL 0.1638,
+FR 0.1544, RL 0.0912 and RR 0.2144. Over all five cycles it is FL 0.0328,
+FR 0.0309, RL 0.0183 and RR 0.0429.
+
+### What these results support
+
+- In both runs the first-cycle contact pattern does not follow the configured
+  diagonal pairing, in which FL and RR (offset 0.0) share phase and FR and RL
+  (offset 0.5) are in antiphase with them. In the spawn-height run RL and RR
+  are off the floor from bin 2 and FL from bin 6 onward, with only brief FL
+  contact in bins 3–5. FR carries the most contact (0.575–0.812 of steps in
+  bins 2–5) and no leg of the other diagonal pair is down in the same bins.
+- Foot contact is sparse after the first two bins. Outside bins 0–1 the highest
+  per-bin fraction in the first cycle is 0.812 (spawn-height) and 0.725
+  (foot-plane), and most bins have none.
+- The spawn-height tilt rises monotonically over 10 bins (0.4 s) before the
+  45° crossing. During that window only FR has substantial contact. The
+  foot-plane tilt rises over 12 bins (0.48 s) from phase 0.550. Its bins 23–27
+  have almost no contact, and bins 28–31 have single legs touching
+  (0.3–0.5 of steps) before contact stops from bin 32.
+- Because the actuators are saturated on over 99% of gait steps, these are
+  statements about this saturated model. They do not show that the commanded
+  trot, with its 0.5 duty and the configured phase offsets, would produce the
+  same contact pattern or tilt growth with an actuator that is not saturated.
+  They also do not identify a gait-design fault. Telling the two apart needs
+  a run where saturation is not near-total, or the measurements listed in the
+  synthesis below.
+
 ## Synthesis: what the diagnosis established and what remains open
 
 - **Two geometry faults were fixed.** The lower-link collision boxes extended

@@ -31,6 +31,8 @@ from typing import Any
 
 LEGS = ("FL", "FR", "RL", "RR")
 TILT_OBSERVATION_DEGREES = (45, 90)
+# Per-leg phase offsets (fraction of a cycle) of the trot as configured.
+LEG_PHASE_OFFSETS = {"FL": 0.0, "FR": 0.5, "RL": 0.5, "RR": 0.0}
 INT_RECONSTRUCTION_TOL = 1e-6
 FLOAT_CONSISTENCY_TOL = 1e-12
 
@@ -1238,6 +1240,123 @@ def analyse_timeseries(path: Path, gait_start_step: int, steps_per_cycle: int) -
     }
 
 
+def analyse_gait_phase(
+    path: Path,
+    gait_start_step: int,
+    cycle_steps: int,
+    bins: int,
+    *,
+    offsets: dict[str, float] | None = None,
+    tilt_deg: float = 45.0,
+) -> dict[str, Any]:
+    """Bin gait steps by trot-cycle phase; report contact fractions and tilt onset.
+
+    Phase bin of a step is ((step - gait_start_step) % cycle_steps) * bins // cycle_steps.
+    Per-leg contact fractions are indexed by body phase bin and, shifted by each
+    leg's offset, by that leg's own phase bin. The tilt onset is the start of the
+    final run of non-decreasing per-bin mean tilt (bins are consecutive
+    (cycle, bin) groups) that ends in the group holding the first step above
+    ``tilt_deg``; it is None if tilt never exceeds that value in the gait.
+    """
+    offsets = LEG_PHASE_OFFSETS if offsets is None else offsets
+    if cycle_steps <= 0 or bins <= 0 or cycle_steps % bins:
+        raise ValueError("cycle_steps must be a positive multiple of bins")
+    width = cycle_steps // bins
+    counts = [0] * bins
+    touching = {leg: [0] * bins for leg in LEGS}
+    first_touching = {leg: [0] * bins for leg in LEGS}
+    first_counts = [0] * bins
+    saturated_steps = gait_steps = 0
+    groups: list[list[Any]] = []  # [group_index, tilt_sum, n, first_step]
+    crossing_group = crossing_step = None
+    previous_step = -1
+    with path.open(encoding="utf-8") as rows:
+        for line_number, line in enumerate(rows, start=1):
+            location = f"{path}:{line_number}"
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{location}: Invalid JSON: {exc.msg}") from exc
+            if not isinstance(record, dict):
+                raise ValueError(f"{location}: Expected a JSON object")
+            step, tilt = record.get("step"), record.get("tilt_deg")
+            contacts, saturated = record.get("foot_contact"), record.get("actuator_saturated")
+            if not _is_int(step) or step <= previous_step:
+                raise ValueError(f"{location}: 'step' must be a non-negative, strictly increasing integer")
+            previous_step = step
+            if step < gait_start_step:
+                continue
+            if not _is_finite_number(tilt):
+                raise ValueError(f"{location}: 'tilt_deg' must be a finite number")
+            if not isinstance(contacts, dict) or not all(_is_bool(contacts.get(leg)) for leg in LEGS):
+                raise ValueError(f"{location}: 'foot_contact' must contain a boolean for each leg")
+            if not _is_bool(saturated):
+                raise ValueError(f"{location}: 'actuator_saturated' must be a boolean")
+            group = (step - gait_start_step) // width
+            b = group % bins
+            counts[b] += 1
+            gait_steps += 1
+            saturated_steps += bool(saturated)
+            for leg in LEGS:
+                touching[leg][b] += bool(contacts[leg])
+            if group < bins:
+                first_counts[b] += 1
+                for leg in LEGS:
+                    first_touching[leg][b] += bool(contacts[leg])
+            if not groups or groups[-1][0] != group:
+                groups.append([group, 0.0, 0, step])
+            groups[-1][1] += tilt
+            groups[-1][2] += 1
+            if crossing_step is None and tilt > tilt_deg:
+                crossing_step, crossing_group = step, len(groups) - 1
+
+    def _frac(hits: list[int], totals: list[int] = counts) -> list[float | None]:
+        return [h / n if n else None for h, n in zip(hits, totals)]
+
+    by_body = {leg: _frac(touching[leg]) for leg in LEGS}
+    by_leg_phase = {}
+    for leg in LEGS:
+        shift = round(offsets[leg] * bins)
+        by_leg_phase[leg] = [by_body[leg][(k + shift) % bins] for k in range(bins)]
+
+    onset = None
+    if crossing_group is not None:
+        means = [g[1] / g[2] for g in groups]
+        i = crossing_group
+        while i > 0 and means[i - 1] <= means[i]:
+            i -= 1
+        g = groups[i]
+        onset = {
+            "first_step": g[3],
+            "steps_after_gait_start": g[3] - gait_start_step,
+            "cycle_index": g[0] // bins,
+            "phase_bin": g[0] % bins,
+            "phase_fraction": (g[0] % bins) / bins,
+            "mean_tilt_deg_at_onset_bin": means[i],
+            "crossing_step": crossing_step,
+            "crossing_tilt_deg": tilt_deg,
+            "bins_in_monotone_run": crossing_group - i + 1,
+            "run_reaches_gait_start": i == 0,
+        }
+    return {
+        "input_file": str(path),
+        "gait_start_step": gait_start_step,
+        "cycle_steps": cycle_steps,
+        "bins": bins,
+        "steps_per_bin": width,
+        "leg_phase_offsets": {leg: offsets[leg] for leg in LEGS},
+        "gait_steps": gait_steps,
+        "gait_saturated_fraction": saturated_steps / gait_steps if gait_steps else None,
+        "steps_in_bin": counts,
+        "contact_fraction_by_body_phase_bin": by_body,
+        "first_cycle_contact_fraction_by_body_phase_bin": {
+            leg: _frac(first_touching[leg], first_counts) for leg in LEGS
+        },
+        "contact_fraction_by_leg_phase_bin": by_leg_phase,
+        "tilt_monotone_onset": onset,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -1250,6 +1369,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         type=Path,
         help="Path to the per-step JSONL from the same run as result_json.",
+    )
+    parser.add_argument(
+        "--phase-bins",
+        metavar="N",
+        type=int,
+        help="With --timeseries, add per-phase-bin contact fractions and tilt onset "
+             "using N bins per gait cycle (e.g. gait_params.steps_per_cycle).",
     )
     parser.add_argument(
         "result_json",
@@ -1267,6 +1393,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.phase_bins is not None and args.timeseries is None:
+        parser.error("--phase-bins requires --timeseries")
     try:
         report = analyse_result_file(args.result_json)
         if args.timeseries is not None:
@@ -1277,6 +1405,10 @@ def main(argv: list[str] | None = None) -> int:
             report["timeseries_observations"] = analyse_timeseries(
                 args.timeseries, gait_start_step, steps_per_cycle
             )
+            if args.phase_bins is not None:
+                report["gait_phase"] = analyse_gait_phase(
+                    args.timeseries, gait_start_step, steps_per_cycle, args.phase_bins
+                )
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
