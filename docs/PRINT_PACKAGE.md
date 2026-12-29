@@ -7,7 +7,9 @@
 
 > [!CAUTION]
 > **CadQuery 出力と Fusion 360 移植版の穴形状の差について**
-> 現状の CadQuery（[`cad/make_parts.py`](../cad/make_parts.py)）出力の STL / STEP では、リンクの軸穴が無く、デッキの穴は底が 0.5 mm 残り、サーボブラケットの軸穴は前面壁が 2 mm 残ります。CadQuery 出力から印刷した部品は、これらの穴をドリル等で貫通させる加工が必要です。一方、Fusion 360 移植版（[`cad/fusion360/MiniQuadruped/MiniQuadruped.py`](../cad/fusion360/MiniQuadruped/MiniQuadruped.py)）および [`cad/fusion360/exports/`](../cad/fusion360/exports/) のエクスポートでは、これら3種とも貫通穴になっています。
+> 現状の CadQuery（[`cad/make_parts.py`](../cad/make_parts.py)）出力の STL / STEP では、リンクの軸穴が無く、デッキの穴は底が 0.5 mm 残り、サーボブラケットの軸穴は前面壁が 2 mm 残ります。CadQuery 出力から印刷した部品は、これらの穴をドリル等で貫通させる加工が必要です。
+>
+> リポジトリ内の [Fusion 360 エクスポート](../cad/fusion360/exports/) でも、`upper_link` と `lower_link` の STEP / STL には軸穴がなく、CadQuery 出力と同様に印刷後の穴開けが必要です。デッキ、サーボブラケット、スペーサーのエクスポートには貫通穴があります。現在の [Fusion 360 スクリプト](../cad/fusion360/MiniQuadruped/MiniQuadruped.py) はリンクの軸穴を加工するため、このスクリプトから再エクスポートすればリンクにも軸穴が入ります。
 
 組立手順・安全ルール（3歳児との共同作業分担を含む）は [ASSEMBLY_STEPS.md](ASSEMBLY_STEPS.md) を参照してください。
 
