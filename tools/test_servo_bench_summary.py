@@ -281,6 +281,25 @@ class SyntheticSummaryUnitTest(unittest.TestCase):
         self.assertNotIn("healthy", notes)
         self.assertNotIn("write_failures=0", notes)
 
+    def test_unequal_gaps_with_interleaved_fault_marker_make_no_clock_claim(self):
+        # Fixed 10 ms clock: the fault-marker record consumes a tick, so the
+        # gaps between commands are 10 and 20 ms.
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = _write_hils(
+                Path(tmp) / "interleaved.jsonl",
+                [
+                    {"timestamp_ms": 0, "command": "n", "reply": "neutral"},
+                    {"timestamp_ms": 10, "command": "i", "reply": "ok"},
+                    {"timestamp_ms": 20, "faults": [hlog.fault_marker("tick_delay", delay_ms=25)]},
+                    {"timestamp_ms": 30, "command": "n", "reply": "neutral"},
+                ],
+                source=sbs.MOCK_SOURCE,
+            )
+            notes = "\n".join(sbs.summarise_hils_log(log_path)["notes"])
+        self.assertIn("vary from 10 to 20 ms", notes)
+        self.assertNotIn("not a uniform", notes)
+        self.assertNotIn("clock is not", notes)
+
     def test_multichannel_counts_invalid_s_faults_and_timing_gaps(self):
         with tempfile.TemporaryDirectory() as tmp:
             log_path = _write_hils(

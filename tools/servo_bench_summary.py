@@ -459,7 +459,7 @@ def _clock_note(timing: dict[str, Any]) -> str:
         )
     return (
         f"observed command gaps vary from {_fmt_gap(lo)} to {_fmt_gap(hi)} ms "
-        f"({timing['gap_count']} gaps), so the clock is not a uniform step."
+        f"({timing['gap_count']} gaps)."
     )
 
 
