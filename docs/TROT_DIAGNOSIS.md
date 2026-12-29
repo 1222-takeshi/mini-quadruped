@@ -654,7 +654,7 @@ phase and only the **first cycle** (80 steps per bin). The tilt onset is the sta
 per-bin mean tilt that ends in the bin holding the first step above 45°.
 
 ```sh
-python3 tools/trot_result_analyser.py simulation/spawn_height_fix/default.json \
+python3 tools/trot_result_analyser.py --format json simulation/spawn_height_fix/default.json \
   --timeseries simulation/spawn_height_fix/default.jsonl --phase-bins 40
 ```
 
