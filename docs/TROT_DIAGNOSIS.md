@@ -626,3 +626,57 @@ estimates of the feet's share of weight support.
 Tilt first exceeded 45° at step **1773** (0.8870 s) and 90° at step **1930**
 (0.9655 s). Steps are zero-based and times are post-step. The model tipped
 past horizontal during gait and ended at **93.83°** from upright.
+
+## Synthesis: what the diagnosis established and what remains open
+
+- **Two geometry faults were fixed.** The lower-link collision boxes extended
+  2.881 mm below the foot plane at neutral. Shortening the boxes cleared the
+  foot plane in the neutral and row-0 checks while preserving link mass and
+  inertia. The runner also replaced the fixed 95 mm nominal spawn height with
+  the height computed from the lowest row-0 foot sphere, which lifted the
+  default spawn by about 0.588 mm and removed initial foot penetration.
+  Non-foot contacts still appeared during the hold and the model tipped during
+  the gait. [Sections 7](#7-non-foot-geoms-in-contact-at-step-0),
+  [8](#8-lower-link-collision-box-shortened-above-the-foot-sphere) and
+  [9](#9-initial-base-height-from-the-row-0-foot-plane).
+- **The sensitivity studies ruled out three primary explanations within the
+  configurations tested.** Clamping out-of-range targets left saturation
+  almost unchanged and both runs ended inverted. Doubling the force limit
+  from 0.177 to 0.354 N·m moved the tilt crossings earlier. Changing duty
+  from 0.50 to 0.60 or 0.65 delayed the tip, but both variants still tipped
+  past horizontal. These changes affected timing or tracking without
+  removing the failure in the recorded comparisons.
+  [Target clamping](TROT_CLAMP_STUDY.md#interpretation-and-limitations),
+  [force-limit doubling](SERVO_LIMIT_STUDY.md#comparison) and
+  [duty changes](DUTY_STUDY.md#comparison).
+- **Saturation exposes a limit of the actuator model.** In every
+  post-geometry-fix controller variant (default PD, all three gain variants,
+  and rate-limited lag), at least one actuator hit the assumed 0.177 N·m cap
+  on over 99% of hold steps. The gravity-only estimates at neutral are
+  0.003165 N·m per hip and 0.000676 N·m per knee in magnitude (1.79% and
+  0.38% of the cap). The largest magnitudes over the commanded trot are
+  0.004797 N·m per hip and 0.001005 N·m per knee (2.71% and 0.57%).
+  Gravity on the suspended legs alone is therefore too small to explain
+  saturation. The calculation leaves stance ground reactions and
+  acceleration loads open, and the observed saturation depends on the
+  assumed controller and contact dynamics. Hardware torque margin and
+  tracking under load remain unverified.
+  [Gain study](GAIN_STUDY.md#standing-hold),
+  [lag comparison](ACTUATOR_MODEL.md#recorded-comparison) and
+  [per-joint gravity estimates](../simulation/required_torque/gravity.md).
+- **Session 1 needs measurements from the assembled robot.** For each hip
+  and knee, record commanded and observed angles against time during the
+  existing unloaded checks and during the transition to loaded neutral.
+  Use the traces to quantify response lag, settling time and residual
+  angle error. During the existing first-stand observation, record which
+  feet stay planted or lift, body tilt and sag over time, and any jitter,
+  buzz or resets. Pair these observations with assembled mass and minimum
+  loaded servo-rail voltage in `mass.total_measured` and
+  `power.servo_rail_min_voltage_under_load`. Record each leg's measured
+  hip and knee neutral offset, direction and safe range with provenance in
+  `servos.legs` under FL, FR, RL and RR. Keep the tracking traces and hold
+  observations in the session record.
+  [Session 1 calibration](SESSION1.md#section-2---calibration),
+  [first stand](SESSION1.md#section-3---first-stand),
+  [profile measurement map](INDIVIDUAL_PROFILE.md#how-session-1-measurements-fill-the-profile)
+  and [individual profile](../profile/mini_quadruped_profile.json).
