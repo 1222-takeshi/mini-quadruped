@@ -664,18 +664,19 @@ past horizontal during gait and ended at **93.83°** from upright.
   [Gain study](GAIN_STUDY.md#standing-hold),
   [lag comparison](ACTUATOR_MODEL.md#recorded-comparison) and
   [per-joint gravity estimates](../simulation/required_torque/gravity.md).
-- **Session 1 needs measurements from the assembled robot.** For each hip
-  and knee, record commanded and observed angles against time during the
-  existing unloaded checks and during the transition to loaded neutral.
-  Use the traces to quantify response lag, settling time and residual
-  angle error. During the existing first-stand observation, record which
-  feet stay planted or lift, body tilt and sag over time, and any jitter,
-  buzz or resets. Pair these observations with assembled mass and minimum
+- **Session 1 needs measurements from the assembled robot.** During the
+  existing unloaded checks and transition to loaded neutral, optional
+  traces of commanded and observed hip and knee angles can help quantify
+  response lag, settling time and residual angle error. During the
+  existing first-stand observation, optional diagnostic notes can capture
+  which feet stay planted or lift, body tilt and sag over time, and any
+  jitter, buzz or resets. The Session 1 pass/fail criteria still apply as
+  written. Record assembled mass and minimum
   loaded servo-rail voltage in `mass.total_measured` and
   `power.servo_rail_min_voltage_under_load`. Record each leg's measured
   hip and knee neutral offset, direction and safe range with provenance in
-  `servos.legs` under FL, FR, RL and RR. Keep the tracking traces and hold
-  observations in the session record.
+  `servos.legs` under FL, FR, RL and RR. Any tracking traces or additional
+  hold observations can go in the session record.
   [Session 1 calibration](SESSION1.md#section-2---calibration),
   [first stand](SESSION1.md#section-3---first-stand),
   [profile measurement map](INDIVIDUAL_PROFILE.md#how-session-1-measurements-fill-the-profile)
