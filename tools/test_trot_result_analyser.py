@@ -382,6 +382,66 @@ class SyntheticVariantsTest(unittest.TestCase):
         )
 
 
+class GaitPhaseTest(unittest.TestCase):
+    def phase(self, rows, cycle_steps=8, bins=4, gait_start=2, **kw):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "steps.jsonl"
+            path.write_text("".join(json.dumps({
+                "step": step, "time_s": 0.0, "base_height_m": 0.09, "tilt_deg": tilt,
+                "foot_contact": {leg: leg in feet for leg in analyser.LEGS},
+                "actuator_saturated": sat,
+            }) + "\n" for step, tilt, feet, sat in rows), encoding="utf-8")
+            return analyser.analyse_gait_phase(path, gait_start, cycle_steps, bins, **kw)
+
+    def test_contact_fractions_by_phase_and_leg_offset(self):
+        # Gait starts at step 2; 2 steps per bin. FL down in bin 0 only, FR in bin 2 only.
+        rows = [(0, 0, (), False), (1, 0, (), False)]
+        for k in range(16):
+            bin_ = (k % 8) // 2
+            feet = ("FL",) if bin_ == 0 else ("FR",) if bin_ == 2 else ()
+            rows.append((2 + k, 0, feet, k % 2 == 0))
+        out = self.phase(rows)
+        self.assertEqual(out["steps_in_bin"], [4, 4, 4, 4])
+        self.assertEqual(out["contact_fraction_by_body_phase_bin"]["FL"], [1, 0, 0, 0])
+        self.assertEqual(out["contact_fraction_by_body_phase_bin"]["FR"], [0, 0, 1, 0])
+        # FR has offset 0.5, so its own phase bin 0 is body bin 2.
+        self.assertEqual(out["contact_fraction_by_leg_phase_bin"]["FR"], [1, 0, 0, 0])
+        self.assertEqual(out["contact_fraction_by_leg_phase_bin"]["FL"], [1, 0, 0, 0])
+        self.assertEqual(out["gait_saturated_fraction"], 0.5)
+
+    def test_tilt_onset_is_start_of_final_nondecreasing_run(self):
+        tilts = [5, 5, 3, 3, 2, 2, 4, 4, 6, 6, 50, 50]  # bin means 5,3,2,4,6,50
+        rows = [(2 + k, t, (), True) for k, t in enumerate(tilts)]
+        out = self.phase(rows, cycle_steps=8, bins=4)["tilt_monotone_onset"]
+        self.assertEqual(out["first_step"], 6)  # bin of mean 2
+        self.assertEqual(out["crossing_step"], 12)
+        self.assertEqual(out["bins_in_monotone_run"], 4)
+        self.assertEqual((out["cycle_index"], out["phase_bin"]), (0, 2))
+        self.assertFalse(out["run_reaches_gait_start"])
+
+    def test_no_crossing_gives_no_onset_and_bad_bins_rejected(self):
+        rows = [(2 + k, 1, (), False) for k in range(8)]
+        self.assertIsNone(self.phase(rows)["tilt_monotone_onset"])
+        with self.assertRaises(ValueError):
+            self.phase(rows, cycle_steps=8, bins=3)
+
+
+class PhaseBinsCliTest(unittest.TestCase):
+    def test_flag_requires_timeseries_and_emits_gait_phase(self):
+        summary = REPO_ROOT / "simulation" / "spawn_height_fix" / "default.json"
+        series = REPO_ROOT / "simulation" / "spawn_height_fix" / "default.jsonl"
+        bad = subprocess.run([sys.executable, str(TOOL_PATH), str(summary), "--phase-bins", "40"],
+                             capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)
+        ok = subprocess.run([sys.executable, str(TOOL_PATH), str(summary), "--timeseries", str(series),
+                             "--phase-bins", "40", "--format", "json"], capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        phase = json.loads(ok.stdout)["gait_phase"]
+        self.assertEqual(phase["steps_per_bin"], 80)
+        self.assertEqual(phase["tilt_monotone_onset"]["crossing_step"], 1773)
+        self.assertEqual(phase["gait_saturated_fraction"], 1.0)
+
+
 class TimeseriesTest(unittest.TestCase):
     def run_analyser(self, samples, output_format="text"):
         summary = _load_recorded_dict()
