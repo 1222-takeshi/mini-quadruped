@@ -56,11 +56,12 @@ Change both files together: `cad/apply_measurements.py` updates
 Hole positions and diameters match the code in `make_parts.py`, but the
 solids it currently produces (measured with CadQuery 2.8.0) differ:
 
-| Feature | CadQuery solid today | This script |
-|---|---|---|
-| Link axis holes | Missing (cutters do not touch the plate) | Through holes |
-| Deck holes | Blind, 0.5 mm floor left | Through holes |
-| Bracket shaft hole | Blind, 2 mm front skin left | Through hole |
+| Feature | CadQuery solid today | Committed Fusion 360 exports (STEP and STL) | This script |
+|---|---|---|---|
+| Link pivot holes (`upper_link` and `lower_link`) | Missing (cutters do not touch the plate) | Missing. Drill after printing, as with the CadQuery links. | Cuts through holes that a re-export would include. |
+| Deck holes | Blind, 0.5 mm floor left | Through holes | Through holes |
+| Bracket shaft hole | Blind, 2 mm front skin left | Through hole | Through hole |
+| Spacer hole | Through hole | Through hole | Through hole |
 
 Both versions share one open issue: the `servo_bracket` pocket reaches
 x = -16.7 while the block ends at x = -14.8, so the -X wall is open.
@@ -82,8 +83,7 @@ Resolve these in `make_parts.py` before printing from its output.
 
 ## STEP/STL exports
 
-Files in `cad/fusion360/exports/` are generated from the CadQuery model
-with identical parameters, not from this script. They are added
-separately. Until `make_parts.py` is corrected, they carry the
-differences listed above, so check them before printing or ordering.
+Files in `cad/fusion360/exports/` were generated from the CadQuery model
+with identical parameters and added separately. See the table above for
+the hole geometry in the committed files.
 `*.step` and `*.stl` are git-ignored, so adding them needs `git add -f`.
