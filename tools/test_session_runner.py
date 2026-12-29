@@ -107,11 +107,17 @@ class DryRunEndToEndTest(unittest.TestCase):
                 {"ubec_rail_voltage_v", "servo_sweep_visual_ok"},
             )
             missing_md = missing_md_path.read_text(encoding="utf-8")
+            self.assertIn("- Physical fields still needed: 2/2", missing_md)
+            self.assertIn("### Physical fields still needed (2)", missing_md)
             self.assertIn("- [ ] `ubec_rail_voltage_v`", missing_md)
             self.assertIn("- [ ] `servo_sweep_visual_ok`", missing_md)
             self.assertIn("- [x] `pca9685_boot_status` (`serial_capture`) = `present`", missing_md)
+            self.assertEqual(
+                set(checklist["physical_missing_keys"]),
+                {"ubec_rail_voltage_v", "servo_sweep_visual_ok"},
+            )
 
-            # Summary reflects PASS status, counts, and captured fields.
+            # Summary reflects PASS status, counts, captured fields, and next action.
             summary = json.loads(summary_json_path.read_text(encoding="utf-8"))
             self.assertEqual(summary["status"], "PASS")
             self.assertEqual(summary["mode"], "dry-run")
@@ -121,11 +127,139 @@ class DryRunEndToEndTest(unittest.TestCase):
             self.assertEqual(summary["captured_fields"]["pca9685_boot_status"], "present")
             self.assertEqual(summary["captured_fields"]["pca9685_write_failures_after"], "0")
             self.assertEqual(summary["captured_fields"]["imu_status"], "no imu")
+            self.assertEqual(
+                set(summary["missing_physical_fields"]),
+                {"ubec_rail_voltage_v", "servo_sweep_visual_ok"},
+            )
+            self.assertIn("--port <port> --i-understand-real-hardware", summary["next_action"])
+            self.assertIn("2 missing physical field(s)", summary["next_action"])
 
             summary_md = summary_md_path.read_text(encoding="utf-8")
+            self.assertIn("## Next Action", summary_md)
+            self.assertIn(summary["next_action"], summary_md)
+            self.assertIn("- Physical fields still needed: 2 (", summary_md)
             self.assertIn("| `profile_validity` | PASS |", summary_md)
             self.assertIn("| `dynamics_inputs_validity` | PASS |", summary_md)
             self.assertIn("| `firmware_compile_size_record` | PASS |", summary_md)
+
+            self.assertIn("Captures (not collected in dry-run): ubec_rail_voltage_v", res.stdout)
+            self.assertIn("Physical fields still needed (2):", res.stdout)
+            self.assertIn(f"Next action: {summary['next_action']}", res.stdout)
+
+    def test_missing_data_md_surfaces_physical_fields_before_other_missing_fields(self):
+        plan = sr.load_plan(SAMPLE_PLAN)
+        # Put a non-physical missing field BEFORE physical fields in required_fields
+        # and force a serial mismatch so both serial and physical fields are missing.
+        plan["required_fields"].insert(
+            0,
+            {
+                "key": "early_operator_note",
+                "description": "Operator note declared before physical measurements.",
+                "source": "operator_note",
+            },
+        )
+        serial_stage = next(s for s in plan["stages"] if s["type"] == "serial_commands")
+        center_step = next(st for st in serial_stage["steps"] if st["id"] == "center_all")
+        center_step["expected_pattern"] = "^unexpected_literal$"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "ordering"
+            result = sr.run_session(
+                plan,
+                output_dir=out_dir,
+                dry_run=True,
+                out=lambda _msg: None,
+            )
+            self.assertEqual(result["exit_code"], 1)
+            missing_md = (out_dir / "missing_data.md").read_text(encoding="utf-8")
+            phys_idx = missing_md.index("### Physical fields still needed (2)")
+            other_idx = missing_md.index("### Other missing fields (")
+            self.assertLess(phys_idx, other_idx)
+            self.assertLess(
+                missing_md.index("- [ ] `ubec_rail_voltage_v`"),
+                missing_md.index("- [ ] `early_operator_note`"),
+            )
+            self.assertEqual(
+                result["checklist"]["physical_missing_keys"],
+                ["ubec_rail_voltage_v", "servo_sweep_visual_ok"],
+            )
+
+    def test_next_action_covers_preflight_abort_serial_and_real_outcomes(self):
+        plan = sr.load_plan(SAMPLE_PLAN)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            # 1. Preflight failure
+            bad_bringup = tmp_path / "BRINGUP.md"
+            bad_bringup.write_text("# Missing compile size\n", encoding="utf-8")
+            pf_res = sr.run_session(
+                plan,
+                output_dir=tmp_path / "pf_fail",
+                dry_run=True,
+                preflight_paths=sr.PreflightPaths(bringup_doc=bad_bringup),
+                out=lambda _msg: None,
+            )
+            self.assertIn("firmware_compile_size_record", pf_res["summary"]["next_action"])
+            self.assertIn("Fix failed preflight", pf_res["summary"]["next_action"])
+
+            # 2. Operator abort
+            abort_res = sr.run_session(
+                plan,
+                output_dir=tmp_path / "aborted",
+                dry_run=False,
+                port="/dev/ttyFAKE",
+                i_understand_real_hardware=True,
+                serial_opener=lambda *_a: mock.MockNano(timeout=0),
+                input_fn=lambda _p: "no",
+                out=lambda _msg: None,
+            )
+            self.assertIn("aborted pause stage", abort_res["summary"]["next_action"])
+
+            # 3. Serial failure
+            serial_fail = sr.run_session(
+                plan,
+                output_dir=tmp_path / "serial_fail",
+                dry_run=True,
+                mock_factory=lambda **kw: mock.MockNano(responsive=False, **kw),
+                out=lambda _msg: None,
+            )
+            self.assertIn("transcript.jsonl", serial_fail["summary"]["next_action"])
+
+            # 4. Real-hardware PASS with remaining physical fields
+            partial_answers = iter(["yes", "", "yes", "yes"])
+            partial_res = sr.run_session(
+                plan,
+                output_dir=tmp_path / "real_partial",
+                dry_run=False,
+                port="/dev/ttyFAKE",
+                i_understand_real_hardware=True,
+                serial_opener=lambda *_a: mock.MockNano(timeout=0),
+                input_fn=lambda _p: next(partial_answers),
+                out=lambda _msg: None,
+            )
+            self.assertEqual(partial_res["exit_code"], 0)
+            self.assertIn("1 remaining physical field(s)", partial_res["summary"]["next_action"])
+            self.assertEqual(partial_res["summary"]["missing_physical_fields"], ["ubec_rail_voltage_v"])
+
+            # 5. Real-hardware PASS with all physical fields captured
+            full_answers = iter(["yes", "5.12", "yes", "yes"])
+            full_dir = tmp_path / "real_full"
+            full_res = sr.run_session(
+                plan,
+                output_dir=full_dir,
+                dry_run=False,
+                port="/dev/ttyFAKE",
+                i_understand_real_hardware=True,
+                serial_opener=lambda *_a: mock.MockNano(timeout=0),
+                input_fn=lambda _p: next(full_answers),
+                out=lambda _msg: None,
+            )
+            self.assertEqual(full_res["exit_code"], 0)
+            self.assertIn("profile_apply_captures.py", full_res["summary"]["next_action"])
+            self.assertIn(str(full_dir / "missing_data.json"), full_res["summary"]["next_action"])
+            self.assertEqual(full_res["summary"]["missing_physical_fields"], [])
+            full_md = (full_dir / "summary.md").read_text(encoding="utf-8")
+            self.assertIn("- Physical fields still needed: 0", full_md)
 
 
 class RealHardwareSafetyGateTest(unittest.TestCase):

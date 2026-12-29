@@ -116,8 +116,8 @@
       "id": "servo_count_health",
       "type": "physical_pause",
       "title": "MG90S count and health (SESSION1 Section 0)",
-      "instruction": "Count the MG90S units (expect 10: 8 active + 2 spares) and confirm horns and screws for all. Sweep each unit on the servo tester over its full range; confirm smooth motion, no dead unit, no grinding, no continuous stall buzz. Label units 1-8 and S1-S2. Stop and log on Issue #38 if fewer than 8 healthy units.",
-      "safety_confirmation": "Confirm the battery is disconnected and no servo rail is powered, and it is safe to handle the parts.",
+      "instruction": "Count the MG90S units (expect 10: 8 active + 2 spares) and confirm horns and screws for all. Sweep each unit one by one on the servo tester over its full range; confirm smooth motion, no dead unit, no grinding, and no continuous stall buzz. Label verified units 1-8 and S1-S2. Stop and log on Issue #38 if fewer than 8 healthy units or if the servo tester supply browns out.",
+      "safety_confirmation": "Confirm the robot 2S battery is disconnected and no PCA9685/UBEC servo rail is powered (use only the standalone servo tester for sweeps), and it is safe to handle the parts.",
       "captures": [
         {
           "key": "servo_count_ok",
@@ -135,22 +135,22 @@
       "id": "servo_body_dimensions",
       "type": "physical_pause",
       "title": "MG90S body dimensions, worst of three",
-      "instruction": "With calipers, measure body length, width and height of 3 MG90S samples. Record the largest value seen for each dimension (worst case).",
+      "instruction": "With calipers, measure body length (case long side, excluding mounting flange ears and lead), width (case thickness), and height (case bottom to gear-case top, excluding output shaft) of 3 MG90S samples. Record the largest value seen for each dimension (worst case) as a bare number in mm (no units).",
       "safety_confirmation": "Confirm the battery is disconnected and no servo rail is powered, and it is safe to handle the parts.",
       "captures": [
         {
           "key": "servo_body_l",
-          "prompt": "Servo body length in mm, largest (worst-of-three) reading across 3 MG90S samples (leave blank to mark missing)",
+          "prompt": "Servo body length in mm, excluding flange ears — largest (worst-of-three) reading across 3 MG90S samples (number only, leave blank to mark missing)",
           "dry_run_value": null
         },
         {
           "key": "servo_body_w",
-          "prompt": "Servo body width in mm, largest (worst-of-three) reading across 3 MG90S samples (leave blank to mark missing)",
+          "prompt": "Servo body width/thickness in mm — largest (worst-of-three) reading across 3 MG90S samples (number only, leave blank to mark missing)",
           "dry_run_value": null
         },
         {
           "key": "servo_body_h",
-          "prompt": "Servo body height in mm, largest (worst-of-three) reading across 3 MG90S samples (leave blank to mark missing)",
+          "prompt": "Servo body height in mm, bottom to gear-case top excluding output shaft — largest (worst-of-three) reading across 3 MG90S samples (number only, leave blank to mark missing)",
           "dry_run_value": null
         }
       ]
@@ -159,27 +159,27 @@
       "id": "servo_flange_horn_spline",
       "type": "physical_pause",
       "title": "Flange, horn and plug measurements",
-      "instruction": "Measure the mounting flange hole spacing and diameter, the shipped horn hole pitch-circle diameter, and the height of a servo connector fitted on the PCA9685 header.",
+      "instruction": "With calipers, measure the mounting flange hole spacing (centre to centre) and hole diameter, the shipped horn hole pitch-circle diameter (centre to centre across opposite holes, or 2x shaft-to-hole radius for a single-arm horn), and the height of a servo connector fitted on the PCA9685 header (from PCB top surface to top of fitted plug). Enter bare numbers in mm (no units).",
       "safety_confirmation": "Confirm the battery is disconnected and no servo rail is powered, and it is safe to handle the parts.",
       "captures": [
         {
           "key": "flange_hole_spacing",
-          "prompt": "Flange hole spacing in mm (centre to centre) (leave blank to mark missing)",
+          "prompt": "Flange hole spacing in mm, centre to centre (number only, leave blank to mark missing)",
           "dry_run_value": null
         },
         {
           "key": "flange_hole_diameter",
-          "prompt": "Flange hole diameter in mm (leave blank to mark missing)",
+          "prompt": "Flange hole diameter in mm (number only, leave blank to mark missing)",
           "dry_run_value": null
         },
         {
           "key": "horn_hole_pitch_diameter",
-          "prompt": "Horn hole pitch circle diameter in mm (leave blank to mark missing)",
+          "prompt": "Horn hole pitch-circle diameter in mm (number only, leave blank to mark missing)",
           "dry_run_value": null
         },
         {
           "key": "servo_plug_height",
-          "prompt": "Fitted servo plug height in mm (leave blank to mark missing)",
+          "prompt": "Fitted servo plug height on PCA9685 header in mm, PCB top to plug top (number only, leave blank to mark missing)",
           "dry_run_value": null
         }
       ]
@@ -188,22 +188,22 @@
       "id": "battery_dimensions",
       "type": "physical_pause",
       "title": "2S Li-Ion battery pack dimensions",
-      "instruction": "Measure the pack length, width and height with calipers. Stop and disconnect if the pack smells, is hot, or is swollen or damaged.",
+      "instruction": "Measure the 2S Li-Ion pack outer length, width, and height with calipers (enter bare numbers in mm, no units). Stop and disconnect if the pack smells, is hot, or is swollen or damaged.",
       "safety_confirmation": "Confirm the battery is disconnected and no servo rail is powered, and it is safe to handle the parts.",
       "captures": [
         {
           "key": "battery_l",
-          "prompt": "Battery pack length in mm (leave blank to mark missing)",
+          "prompt": "Battery pack length in mm (number only, leave blank to mark missing)",
           "dry_run_value": null
         },
         {
           "key": "battery_w",
-          "prompt": "Battery pack width in mm (leave blank to mark missing)",
+          "prompt": "Battery pack width in mm (number only, leave blank to mark missing)",
           "dry_run_value": null
         },
         {
           "key": "battery_h",
-          "prompt": "Battery pack height in mm (leave blank to mark missing)",
+          "prompt": "Battery pack height in mm (number only, leave blank to mark missing)",
           "dry_run_value": null
         }
       ]
@@ -212,27 +212,27 @@
       "id": "pca9685_nano_dimensions",
       "type": "physical_pause",
       "title": "PCA9685 and Nano board checks",
-      "instruction": "Inspect the PCA9685 (headers, V+ terminal, solder joints, A0-A5 pads open) and measure its length and width. Measure the Nano clone length and width.",
+      "instruction": "Inspect the PCA9685 (headers, V+ screw terminal, clean solder joints, A0-A5 pads open for default 0x40) and measure its board length and width. Inspect the Nano clone USB-to-serial IC (CH340/CP2102/FTDI) and measure its board length and width (enter bare numbers in mm, no units). On a real run, connect the flashed Nano over USB (battery still disconnected) before pressing Enter on the last prompt so the next serial stage can open the port.",
       "safety_confirmation": "Confirm the battery is disconnected and no servo rail is powered, and it is safe to handle the parts.",
       "captures": [
         {
           "key": "pca9685_l",
-          "prompt": "PCA9685 board length in mm (leave blank to mark missing)",
+          "prompt": "PCA9685 board length in mm (number only, leave blank to mark missing)",
           "dry_run_value": null
         },
         {
           "key": "pca9685_w",
-          "prompt": "PCA9685 board width in mm (leave blank to mark missing)",
+          "prompt": "PCA9685 board width in mm (number only, leave blank to mark missing)",
           "dry_run_value": null
         },
         {
           "key": "nano_l",
-          "prompt": "Nano board length in mm (leave blank to mark missing)",
+          "prompt": "Nano board length in mm (number only, leave blank to mark missing)",
           "dry_run_value": null
         },
         {
           "key": "nano_w",
-          "prompt": "Nano board width in mm (leave blank to mark missing)",
+          "prompt": "Nano board width in mm (number only, leave blank to mark missing)",
           "dry_run_value": null
         }
       ]
@@ -240,7 +240,7 @@
     {
       "id": "serial_arrival_checks",
       "type": "serial_commands",
-      "title": "Nano help and PCA9685 status (dry-run against mock)",
+      "title": "Nano help and PCA9685 status (USB Nano, or MockNano in dry-run)",
       "steps": [
         {
           "id": "help_banner",
@@ -252,7 +252,7 @@
           "id": "pca_status",
           "command": "i",
           "expected_pattern": "^pca9685 boot=(?P<pca9685_boot_status>present|absent) write_failures=(?P<pca9685_write_failures>[0-9]+) last_channel=(-1|[0-7])$",
-          "description": "Read latched PCA9685 status."
+          "description": "Read latched PCA9685 boot probe and write_failures counter."
         }
       ]
     }
