@@ -101,7 +101,7 @@
       "type": "physical_pause",
       "title": "Observe initial neutral alignment and per-leg offset",
       "instruction": "Inspect the connected servo at commanded neutral (`n`). Note any visible angular offset from the reference neutral geometry (docs/BRINGUP.md Stage B) and any initial buzz or sag under load. Observation only; no numeric pass/fail criteria.",
-      "safety_confirmation": "Confirm the servo is stable at neutral with no binding or excessive heat, and it is safe to run the +/-20 deg step sequence on channel 0.",
+      "safety_confirmation": "Confirm the servo is stable at neutral with no binding or excessive heat, and it is safe to run the +/-20 deg step sequence on channel 0. The next stage sends all 7 step commands back-to-back without a dwell, so the servo may not finish each step before the next arrives; watch the horn closely as it starts.",
       "captures": [
         {
           "key": "neutral_offset_note",

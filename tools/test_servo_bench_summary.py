@@ -200,6 +200,11 @@ class BenchDryRunAndSummaryE2ETest(unittest.TestCase):
             self.assertIn("observed_direction (operator_note)", text_res.stdout)
             self.assertIn("visible_lag_or_overshoot (operator_note)", text_res.stdout)
             self.assertIn("hold_drift (operator_note)", text_res.stdout)
+            # Dry-run artefacts must be labelled, not presented as bench data.
+            self.assertIn("DRY-RUN LOG", text_res.stdout)
+            self.assertIn("synthetic 10 ms virtual clock", text_res.stdout)
+            self.assertIn("'present' [simulated]", text_res.stdout)
+            self.assertTrue(any("DRY-RUN LOG" in n for n in data["notes"]))
 
     def test_simulated_real_mode_with_partial_operator_captures(self):
         """Real-mode HILS logs omit servo_cmd/pca9685; summary must still work cleanly."""
@@ -244,6 +249,8 @@ class BenchDryRunAndSummaryE2ETest(unittest.TestCase):
                 for item in summary["captures"]["captured_fields"]
             }
             self.assertEqual(captured_map["observed_direction"], "+1 matches model")
+            # Hardware logs carry no dry-run notes.
+            self.assertFalse(any("DRY-RUN" in n for n in summary["notes"]))
             self.assertEqual(
                 captured_map["visible_lag_or_overshoot"],
                 "slight lag on +20 step, no overshoot",

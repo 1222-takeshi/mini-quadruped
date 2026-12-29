@@ -437,7 +437,34 @@ def summarise_hils_log(
         "counts": counts,
         "timing_gaps": timing,
         "captures": captures,
+        "notes": _build_notes(sources, captures),
     }
+
+
+MOCK_SOURCE = "nano_serial_mock"
+
+
+def _build_notes(sources: list[str], captures: dict[str, Any]) -> list[str]:
+    """Interpretation notes so dry-run artefacts are not read as bench results."""
+    notes: list[str] = []
+    if MOCK_SOURCE in sources:
+        notes.append(
+            "DRY-RUN LOG (source nano_serial_mock): timestamps come from a synthetic "
+            "10 ms virtual clock, so command gaps say nothing about real timing or "
+            "servo settling, and operator pauses are not represented."
+        )
+        notes.append(
+            "DRY-RUN LOG: serial-captured values (e.g. PCA9685 status) are replies "
+            "from the mock, which always reports a healthy PCA9685 with "
+            "write_failures=0; they are not bench evidence."
+        )
+    notes.append(
+        "`n`/`c` command all 8 channels, so every channel's total_writes includes "
+        "them; only channels with `s` commands were individually targeted."
+    )
+    if any(f.get("simulated") for f in captures["captured_fields"]):
+        notes.append("Captured values marked [simulated] came from the mock, not hardware.")
+    return notes
 
 
 def _fmt_ms(value: float | None) -> str:
@@ -533,7 +560,12 @@ def format_text(summary: dict[str, Any]) -> str:
         lines.append("  Captured:")
         for item in captures["captured_fields"]:
             src = item.get("source") or "unknown"
-            lines.append(f"    - {item['key']} ({src}) = {item['value']!r}")
+            tag = " [simulated]" if item.get("simulated") else ""
+            lines.append(f"    - {item['key']} ({src}) = {item['value']!r}{tag}")
+
+    if summary.get("notes"):
+        lines.extend(["", "Notes:"])
+        lines.extend(f"  - {note}" for note in summary["notes"])
 
     return "\n".join(lines) + "\n"
 
