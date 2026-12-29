@@ -202,7 +202,7 @@ class BenchDryRunAndSummaryE2ETest(unittest.TestCase):
             self.assertIn("hold_drift (operator_note)", text_res.stdout)
             # Dry-run artefacts must be labelled, not presented as bench data.
             self.assertIn("DRY-RUN LOG", text_res.stdout)
-            self.assertIn("synthetic 10 ms virtual clock", text_res.stdout)
+            self.assertIn("uniform at 10 ms", text_res.stdout)
             self.assertIn("'present' [simulated]", text_res.stdout)
             self.assertTrue(any("DRY-RUN LOG" in n for n in data["notes"]))
 
@@ -258,6 +258,29 @@ class BenchDryRunAndSummaryE2ETest(unittest.TestCase):
 
 
 class SyntheticSummaryUnitTest(unittest.TestCase):
+    def test_mock_notes_reflect_injected_fault_and_observed_gaps(self):
+        healthy = {"boot": "present", "write_failures": 0, "last_channel": -1}
+        faulty = {"boot": "present", "write_failures": 8, "last_channel": 7}
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = _write_hils(
+                Path(tmp) / "fault_mock.jsonl",
+                [
+                    {"timestamp_ms": 0, "command": "n", "reply": "neutral", "pca9685": healthy},
+                    {"timestamp_ms": 60, "command": "s 0 56.5", "reply": "set", "pca9685": faulty},
+                    {"timestamp_ms": 120, "command": "i", "pca9685": faulty,
+                     "reply": "pca9685 boot=present write_failures=8 last_channel=7"},
+                ],
+                source=sbs.MOCK_SOURCE,
+            )
+            notes = "\n".join(sbs.summarise_hils_log(log_path)["notes"])
+        self.assertIn("simulated", notes)
+        self.assertIn("uniform at 60 ms", notes)
+        self.assertIn("max write_failures=8", notes)
+        self.assertIn("last_channel=7", notes)
+        self.assertNotIn("10 ms", notes)
+        self.assertNotIn("healthy", notes)
+        self.assertNotIn("write_failures=0", notes)
+
     def test_multichannel_counts_invalid_s_faults_and_timing_gaps(self):
         with tempfile.TemporaryDirectory() as tmp:
             log_path = _write_hils(
