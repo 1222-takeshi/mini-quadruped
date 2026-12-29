@@ -1,0 +1,222 @@
+{
+  "schema": "session-plan",
+  "schema_version": 1,
+  "name": "servo_bench",
+  "description": "Single-channel bench servo characterisation plan for the first hardware session (docs/TROT_DIAGNOSIS.md synthesis): walks one connected servo channel (ch 0) through neutral, a small +/-20 deg step sequence around neutral, and a neutral hold using only existing Nano serial commands, recording direction, visible lag/overshoot, neutral offset, and hold drift as free-text observations with no numeric pass/fail criteria.",
+  "serial": {
+    "baud_rate": 9600,
+    "timeout_s": 1.0,
+    "read_boot_banner": true,
+    "boot_banner_pattern": "^cmds: n=neutral, c=center90,"
+  },
+  "required_fields": [
+    {
+      "key": "pca9685_boot_status",
+      "description": "PCA9685 startup probe result reported by `i` before motion.",
+      "source": "serial_capture"
+    },
+    {
+      "key": "pca9685_write_failures_after",
+      "description": "PCA9685 write_failures counter reported by `i` after the neutral hold.",
+      "source": "serial_capture"
+    },
+    {
+      "key": "leg_joint_label",
+      "description": "Leg, joint, and bench load state connected to channel 0 (free text, e.g. 'FL hip, loaded' or 'FL hip, unloaded').",
+      "source": "operator_note"
+    },
+    {
+      "key": "neutral_offset_note",
+      "description": "Observed static alignment or per-leg offset at commanded neutral `n` (free text, observation only).",
+      "source": "operator_note"
+    },
+    {
+      "key": "observed_direction",
+      "description": "Observed direction of motion on positive steps of channel 0 (e.g. '+1 matches model', '-1 reversed', or free text).",
+      "source": "operator_note"
+    },
+    {
+      "key": "visible_lag_or_overshoot",
+      "description": "Free-text observation of visible tracking lag, sluggishness, overshoot, or oscillation during the step sequence.",
+      "source": "operator_note"
+    },
+    {
+      "key": "hold_drift",
+      "description": "Free-text observation of actual neutral hold behaviour over time (visible drift/sag, creep, jitter, buzz, or steady hold).",
+      "source": "operator_note"
+    }
+  ],
+  "stages": [
+    {
+      "id": "preflight",
+      "type": "preflight",
+      "title": "Pre-session artifact validation",
+      "checks": [
+        "profile_validity",
+        "dynamics_inputs_validity",
+        "firmware_compile_size_record"
+      ]
+    },
+    {
+      "id": "bench_safety_setup",
+      "type": "physical_pause",
+      "title": "Single-channel bench setup and safety check",
+      "instruction": "Follow docs/BRINGUP.md power and wiring rules: verify common ground between Nano, PCA9685, and UBEC, verify servos are powered from UBEC V+ (5-6 V) and never from Nano 5 V, connect the single test servo channel on PCA9685 channel 0 in the unloaded or loaded bench arrangement being observed, and keep the sweep path clear.",
+      "safety_confirmation": "Confirm wiring matches docs/BRINGUP.md, channel 0 has clearance for +/-20 deg around neutral (56.5 deg), and it is safe to power rails and send serial commands.",
+      "captures": [
+        {
+          "key": "leg_joint_label",
+          "prompt": "Leg, joint, and load setup on channel 0 (free text, e.g. 'FL hip, loaded'; leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "serial_neutral_init",
+      "type": "serial_commands",
+      "title": "Firmware check, PCA9685 status, and initial neutral pose",
+      "steps": [
+        {
+          "id": "help_banner",
+          "command": "?",
+          "expected_pattern": "^cmds: n=neutral, c=center90,",
+          "description": "Verify Nano firmware command help reply."
+        },
+        {
+          "id": "pca_status_before",
+          "command": "i",
+          "expected_pattern": "^pca9685 boot=(?P<pca9685_boot_status>present|absent) write_failures=(?P<pca9685_write_failures_before>[0-9]+) last_channel=(?P<pca9685_last_channel_before>-1|[0-7])$",
+          "description": "Read latched PCA9685 status before commanding servo motion."
+        },
+        {
+          "id": "neutral_initial",
+          "command": "n",
+          "expected_pattern": "^neutral$",
+          "description": "Command neutral pose (default 56.5 deg on channel 0)."
+        }
+      ]
+    },
+    {
+      "id": "neutral_offset_observation",
+      "type": "physical_pause",
+      "title": "Observe initial neutral alignment and per-leg offset",
+      "instruction": "Inspect the connected servo at commanded neutral (`n`). Note any visible angular offset from the reference neutral geometry (docs/BRINGUP.md Stage B) and any initial buzz or sag under load. Observation only; no numeric pass/fail criteria.",
+      "safety_confirmation": "Confirm the servo is stable at neutral with no binding or excessive heat, and it is safe to run the +/-20 deg step sequence on channel 0.",
+      "captures": [
+        {
+          "key": "neutral_offset_note",
+          "prompt": "Observed neutral alignment / per-leg offset note (free text; leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "serial_step_sequence",
+      "type": "serial_commands",
+      "title": "Small step sequence on channel 0 around neutral (56.5 deg)",
+      "steps": [
+        {
+          "id": "step_neutral_start",
+          "command": "s 0 56.5",
+          "expected_pattern": "^set$",
+          "description": "Command channel 0 explicitly to default neutral (56.5 deg)."
+        },
+        {
+          "id": "step_plus_10",
+          "command": "s 0 66.5",
+          "expected_pattern": "^set$",
+          "description": "Step channel 0 +10 deg from neutral (66.5 deg)."
+        },
+        {
+          "id": "step_plus_20",
+          "command": "s 0 76.5",
+          "expected_pattern": "^set$",
+          "description": "Step channel 0 +20 deg from neutral (76.5 deg)."
+        },
+        {
+          "id": "step_return_neutral_1",
+          "command": "s 0 56.5",
+          "expected_pattern": "^set$",
+          "description": "Return channel 0 to neutral (56.5 deg)."
+        },
+        {
+          "id": "step_minus_10",
+          "command": "s 0 46.5",
+          "expected_pattern": "^set$",
+          "description": "Step channel 0 -10 deg from neutral (46.5 deg)."
+        },
+        {
+          "id": "step_minus_20",
+          "command": "s 0 36.5",
+          "expected_pattern": "^set$",
+          "description": "Step channel 0 -20 deg from neutral (36.5 deg)."
+        },
+        {
+          "id": "step_return_neutral_2",
+          "command": "s 0 56.5",
+          "expected_pattern": "^set$",
+          "description": "Return channel 0 to neutral (56.5 deg)."
+        }
+      ]
+    },
+    {
+      "id": "step_tracking_observation",
+      "type": "physical_pause",
+      "title": "Record step direction and tracking observations",
+      "instruction": "Record the observed motion direction during positive steps (+10 / +20 deg) and any visible tracking lag, sluggishness, overshoot, or oscillation under the bench load. Observation only; no numeric pass/fail criteria.",
+      "safety_confirmation": "Confirm the servo and UBEC remain cool and clear to enter the neutral hold observation.",
+      "captures": [
+        {
+          "key": "observed_direction",
+          "prompt": "Observed motion direction on positive steps (e.g. '+1 matches model', '-1 reversed', or free text; leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "visible_lag_or_overshoot",
+          "prompt": "Visible lag, sluggishness, overshoot, or oscillation during steps (free text; leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "serial_hold_neutral",
+      "type": "serial_commands",
+      "title": "Command neutral pose for hold observation",
+      "steps": [
+        {
+          "id": "hold_neutral",
+          "command": "n",
+          "expected_pattern": "^neutral$",
+          "description": "Command neutral pose to begin the static hold observation."
+        }
+      ]
+    },
+    {
+      "id": "neutral_hold_observation",
+      "type": "physical_pause",
+      "title": "Observe neutral hold behaviour and drift",
+      "instruction": "Hold neutral under the bench load (e.g. 30-60 s, keeping hands ready to disconnect power on stall or heat) and observe whether the horn drifts/sags, creeps, jitters, buzzes, or holds steady. Observation only; no numeric pass/fail criteria.",
+      "safety_confirmation": "Confirm the hold observation is complete and it is safe to read final PCA9685 status and end the session.",
+      "captures": [
+        {
+          "key": "hold_drift",
+          "prompt": "Observed neutral hold drift, sag, jitter, or buzz (free text; leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "serial_post_hold_status",
+      "type": "serial_commands",
+      "title": "Post-hold PCA9685 status check",
+      "steps": [
+        {
+          "id": "pca_status_after",
+          "command": "i",
+          "expected_pattern": "^pca9685 boot=(present|absent) write_failures=(?P<pca9685_write_failures_after>[0-9]+) last_channel=(-1|[0-7])$",
+          "description": "Read latched PCA9685 status after the neutral hold."
+        }
+      ]
+    }
+  ]
+}

@@ -228,6 +228,41 @@ The tool then prints the slots that remain `unmeasured` and the
 `cad/apply_measurements.py` will now receive. Exit codes: 0 ok, 1 refused or
 invalid, 2 usage/IO error.
 
+## Servo Bench Characterisation (`servo_bench.json`)
+
+`session_plans/servo_bench.json` prepares the single-channel bench
+characterisation called for in the [TROT_DIAGNOSIS.md](TROT_DIAGNOSIS.md#synthesis-what-the-diagnosis-established-and-what-remains-open)
+synthesis (loaded servo tracking, actual neutral hold behaviour, and per-leg
+offsets). It uses only existing Nano firmware serial commands (`?`, `i`, `n`,
+`s 0 <deg>`) without enabling gait (`g`) and records `leg_joint_label`,
+`neutral_offset_note`, `observed_direction`, `visible_lag_or_overshoot`, and
+`hold_drift` as free-text `operator_note` captures (observation only, no
+numeric pass/fail criteria).
+
+Run a dry-run rehearsal against the mock or a guarded real-hardware bench
+session with one command:
+
+```sh
+# Dry-run rehearsal against MockNano (operator observations stay missing):
+python3 tools/session_runner.py session_plans/servo_bench.json \
+  --dry-run --output-dir session_output
+
+# Real bench session (requires both --port and --i-understand-real-hardware):
+python3 tools/session_runner.py session_plans/servo_bench.json \
+  --port <port> --i-understand-real-hardware --output-dir session_output
+```
+
+Summarise the resulting HILS log (per-channel command counts, command timing
+gaps, and remaining missing capture fields) with `tools/servo_bench_summary.py`:
+
+```sh
+python3 tools/servo_bench_summary.py session_output/hils_log.jsonl
+```
+
+When `session_output/missing_data.json` sits beside `session_output/hils_log.jsonl`,
+the summary tool loads it automatically; pass `--missing-data` or `--plan` to
+override, or `--format json` for machine-readable output.
+
 ## Tests
 
 Run the session runner test suite (dry-run end-to-end, real-hardware refusal
@@ -237,5 +272,6 @@ validation):
 ```sh
 python3 tools/test_session_runner.py
 python3 tools/test_session1_arrival_plan.py
+python3 tools/test_servo_bench_summary.py
 python3 tools/test_profile_apply_captures.py
 ```
