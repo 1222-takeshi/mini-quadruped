@@ -262,3 +262,74 @@ Whether to amend the registration (for example to `implicitfast`, recorded as
 a dated amendment before any full run, with the acceptance criteria
 untouched) is a decision for the study owner before the full 3M-step run; no
 full run has been started.
+
+## Amendment 1 (2026-12-30): integrator changes from Euler to implicitfast
+
+Recorded before any full run; no full (3,000,000-step) training run has been
+started.
+
+**Change.** For all training and evaluation in study 1, the MuJoCo integrator
+is `implicitfast` instead of the Euler integrator named in the Model section.
+Timestep (0.0005 s), model, gains and everything else in that section are as
+registered. The environment's `integrator` argument now defaults to
+`"implicitfast"`; `QuadrupedEnv(integrator="euler")` selects Euler for
+diagnostics, and `rl/diag_stand.py` still compares Euler, implicitfast and
+implicit.
+
+**Reason.** The stand-still diagnostic in the Smoke check section (zero
+action, 5 seeds, 5 s): under Euler the robot chatters between the actuator force
+limits on 100% of steps, reaches 23.3 rad/s joint speed and skates 5.26 m on
+average (3 of 5 fell); under `implicitfast` it stands still with 0% saturated
+steps, 1.41 rad/s peak joint speed and 0.002 m drift (0 of 5 fell). A policy
+trained under Euler could earn forward distance from numerical chatter, so
+passing the criteria there would not mean a gait.
+
+**Not changed.** The acceptance criteria, the reward, the observation and
+action spaces, the hyperparameters, the training budget and seeds, and the
+evaluation protocol are NOT changed by this amendment. They stay exactly as
+registered above.
+
+### Confirmation (smoke check, not a study result)
+
+These numbers only check that the amended setup runs and that the stand-still
+fix carries through. They are not results of the study, were not evaluated
+against the acceptance criteria, and count for nothing toward them.
+
+- `rl/diag_stand.py` rerun on the amended code: Euler 23.29 rad/s, 100%
+  saturated, |x| 5.259 m, 30.0 deg tilt, 3/5 fell (unchanged from above);
+  implicitfast 1.41 rad/s, 0% saturated, |x| 0.002 m, 0.2 deg, 0/5 fell. The
+  default environment now stands still as expected.
+- PPO smoke, same size as the earlier one: seed 0, 4 envs, 20,480 timesteps,
+  checkpoint every 8,192, default (implicitfast) integrator, same package
+  versions. Training finished in 17 s of wall time; all 20 rollout rewards
+  finite; mean per-step reward went from -1.057 (first update) to -0.566
+  (last), range -1.057 to -0.566; mean episodic return of the last 100 training
+  episodes -352.5, mean length 446 steps (stochastic policy).
+- Evaluation with the registered protocol (20 episodes, seeds 1000-1019, 500
+  steps, deterministic) on the `final` checkpoint: **20 of 20 episodes fell**,
+  mean time upright 0.57 s (min 0.52 s), mean forward distance +0.104 m (min
+  0.092, max 0.116; this is a lunge before the fall, not walking), mean
+  lateral displacement 0.007 m, actuator saturated on 5.9% of steps (was
+  100%), mean 2.41 feet in contact. The registered check fails the upright and
+  forward criteria (finite and heading pass), as expected for a 20k-step
+  policy; that is not a result.
+- Observation, not investigated: the deterministic evaluation policy falls
+  within about 0.5 s, while stochastic training episodes last about 446 steps on
+  average. Time upright is shorter than in the Euler smoke run (5.66 s),
+  where chatter and saturation were present. Whether this is only an
+  under-trained mean action is not known from a 20k-step run.
+- MP4 of episode seed 1000 rendered (29 frames, 8 KB), saved as
+  `rl/outputs/confirm_eval.mp4`.
+- Tests: `rl/test_env.py` (7 tests, including the new integrator-default test)
+  pass.
+
+### Training support added alongside the amendment
+
+`rl/train_ppo.py train` gains `--resume`: it continues from the newest
+`checkpoints/ckpt_*` in the output directory (weights, optimiser state,
+observation normalisation, timestep count), keeping the registered
+hyperparameters and checkpoint cadence; environment and random-number state
+are not restored, so a resumed run is not bit-identical to an uninterrupted
+one. It is used by `rl/colab_rl_gait.ipynb` so a disconnected Colab session can
+continue. Locally checked: a run stopped at 12,288 steps resumed from
+`ckpt_8192` to 20,480.

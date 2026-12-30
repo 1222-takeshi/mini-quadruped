@@ -42,6 +42,17 @@ def make_env(seed):
     return thunk
 
 
+def latest_checkpoint(ckpt_dir):
+    """Newest ckpt_<timesteps>.zip that has its normalisation file, or None."""
+    best = None
+    for z in Path(ckpt_dir).glob("ckpt_*.zip"):
+        n = z.stem.split("_")[1]
+        if n.isdigit() and z.with_name(z.stem + "_vecnorm.pkl").exists():
+            if best is None or int(n) > best[0]:
+                best = (int(n), z)
+    return best[1] if best else None
+
+
 def train(args):
     import torch
     from stable_baselines3 import PPO
@@ -57,18 +68,36 @@ def train(args):
     kwargs = dict(PPO_KWARGS)
     kwargs["policy_kwargs"] = dict(net_arch=dict(pi=[64, 64], vf=[64, 64]),
                                    activation_fn=torch.nn.Tanh)
-    model = PPO("MlpPolicy", venv, seed=args.seed, device="cpu", verbose=0, **kwargs)
+    resumed = None
+    if args.resume:
+        resumed = latest_checkpoint(out / "checkpoints")
+    if resumed is not None:
+        # Continue from the newest checkpoint: weights, optimiser state, normalisation
+        # statistics and timestep count. Env and RNG state are not restored.
+        venv = VecNormalize.load(str(resumed.with_name(resumed.stem + "_vecnorm.pkl")),
+                                 venv.venv)
+        venv.training = True
+        model = PPO.load(resumed, env=venv, device="cpu")
+        print(f"resuming from {resumed} at {model.num_timesteps} timesteps", flush=True)
+    else:
+        model = PPO("MlpPolicy", venv, seed=args.seed, device="cpu", verbose=0, **kwargs)
+    done0 = int(model.num_timesteps)
+    remaining = args.total_timesteps - done0
+    if remaining <= 0:
+        print(f"already at {done0} >= {args.total_timesteps} timesteps; nothing to train")
+        return
 
     start = time.time()
-    next_ckpt = [args.checkpoint_freq]
+    next_ckpt = [(done0 // args.checkpoint_freq + 1) * args.checkpoint_freq]
 
     class Log(BaseCallback):
         def __init__(self):
             super().__init__()
-            self.f = open(out / "progress.csv", "w", newline="")
+            self.f = open(out / "progress.csv", "a" if resumed else "w", newline="")
             self.w = csv.writer(self.f)
-            self.w.writerow(["timesteps", "wall_s", "mean_step_reward", "ep_rew_mean",
-                             "ep_len_mean", "finite"])
+            if not resumed:
+                self.w.writerow(["timesteps", "wall_s", "mean_step_reward", "ep_rew_mean",
+                                 "ep_len_mean", "finite"])
 
         def _on_step(self):
             if args.max_wall_seconds and time.time() - start > args.max_wall_seconds:
@@ -96,7 +125,8 @@ def train(args):
         model.save(out / "checkpoints" / name)
         venv.save(str(out / "checkpoints" / f"{name}_vecnorm.pkl"))
 
-    model.learn(total_timesteps=args.total_timesteps, callback=Log())
+    model.learn(total_timesteps=remaining, callback=Log(),
+                reset_num_timesteps=False)
     model.save(out / "final")
     venv.save(str(out / "final_vecnorm.pkl"))
     (out / "train_config.json").write_text(json.dumps(
@@ -207,6 +237,8 @@ def main(argv=None):
     t.add_argument("--total-timesteps", type=int, default=REGISTERED["total_timesteps"])
     t.add_argument("--checkpoint-freq", type=int, default=REGISTERED["checkpoint_freq"])
     t.add_argument("--max-wall-seconds", type=float, default=0.0)
+    t.add_argument("--resume", action="store_true",
+                   help="continue from the newest checkpoint in OUT/checkpoints, if any")
     e = sub.add_parser("eval")
     e.add_argument("--checkpoint", required=True)
     e.add_argument("--out", required=True)

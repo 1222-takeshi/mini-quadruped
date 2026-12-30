@@ -41,9 +41,10 @@ class QuadrupedEnv(gym.Env):
     metadata = {"render_modes": ["rgb_array"], "render_fps": 50}
 
     def __init__(self, mjcf=MJCF, episode_steps=EPISODE_STEPS, render_mode=None,
-                 integrator=None):
-        """integrator: None keeps the MJCF's (Euler, the registered setup); otherwise
-        "implicit" / "implicitfast" for diagnostics only (not the registered setup)."""
+                 integrator="implicitfast"):
+        """integrator: "implicitfast" (default; the registered setup since the
+        2026-12-30 amendment), "euler" (diagnostics only), "implicit", or None to keep
+        whatever the MJCF specifies (Euler)."""
         self.model = mujoco.MjModel.from_xml_path(str(mjcf))
         if integrator is not None:
             self.model.opt.integrator = getattr(mujoco.mjtIntegrator,
