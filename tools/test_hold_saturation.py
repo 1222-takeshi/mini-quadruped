@@ -61,6 +61,15 @@ class HoldStatsTests(unittest.TestCase):
                              "first_saturated_hold_step": 1,
                              "gait_steps": 2, "gait_saturated": 1})
 
+    def test_older_default_summary_hold_fraction(self):
+        # mujoco_feasibility_result.json is byte-identical to the clamp and
+        # clearance default summaries, so their traces give its hold fraction.
+        res = (ROOT / "simulation/mujoco_feasibility_result.json").read_bytes()
+        for study in ("clamp_study", "clearance_study"):
+            self.assertEqual(res, (ROOT / "simulation" / study / "default.json").read_bytes())
+            s = hs.hold_stats(ROOT / "simulation" / study / "default.jsonl")
+            self.assertEqual((s["hold_saturated"], s["hold_steps"]), (4, 1000))
+
     def test_committed_runs(self):
         plane = hs.hold_stats(ROOT / "simulation/foot_plane_fix/default.jsonl")
         spawn = hs.hold_stats(ROOT / "simulation/spawn_height_fix/default.jsonl")
@@ -76,6 +85,25 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(r["steps"], 50)
         self.assertEqual(len(r["names"]), 8)
         self.assertEqual(r["saturated_steps"], 44)  # steps 6..49 (first saturated step is 6)
+
+    def test_sampled_state_produced_the_force(self):
+        # Error and velocity must be the pre-step state that mj_step used to
+        # compute the force; post-step sampling gives a mismatch of order 1e-2.
+        r = hs.probe(steps=200)
+        self.assertLess(r["max_force_mismatch_nm"], 1e-9)
+
+    def test_short_hold_classification_counts(self):
+        r = hs.probe(steps=50)
+        self.assertEqual(r["saturated_actuator_steps"],
+                         {"velocity_only": 181, "position_only": 0,
+                          "both_alone": 0, "combination": 0})
+
+    def test_full_hold_classification_counts(self):
+        r = hs.probe()
+        self.assertEqual(r["saturated_steps"], 994)
+        self.assertEqual(r["saturated_actuator_steps"],
+                         {"velocity_only": 4100, "position_only": 0,
+                          "both_alone": 0, "combination": 144})
 
 
 if __name__ == "__main__":

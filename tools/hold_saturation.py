@@ -122,10 +122,17 @@ def probe(steps=HOLD_STEPS):
     classes = {"velocity_only": 0, "position_only": 0, "both_alone": 0, "combination": 0}
     sign_flips = np.zeros(8, dtype=int)
     prev_vel = np.zeros(8)
+    max_mismatch = 0.0
     for _ in range(steps):
-        mujoco.mj_step(model, data)
+        # mj_step computes actuator_force from the state at its start and then
+        # integrates. Sample error and velocity before the step so they are the
+        # state that produced the force read after it.
         err = data.ctrl - data.qpos[qadr]
-        vel = data.qvel[dadr]
+        vel = data.qvel[dadr].copy()
+        mujoco.mj_step(model, data)
+        # Self-check of the alignment: the sampled state must reproduce the force.
+        rebuilt = np.clip(kp * err - kv * vel, -cap, cap)
+        max_mismatch = max(max_mismatch, float(np.abs(rebuilt - data.actuator_force).max()))
         sat += bool((np.abs(data.actuator_force) >= cap - 1e-9).any())
         max_err = np.maximum(max_err, np.abs(err))
         max_vel = np.maximum(max_vel, np.abs(vel))
@@ -143,7 +150,7 @@ def probe(steps=HOLD_STEPS):
             "max_abs_error_rad": max_err, "max_abs_velocity_rad_s": max_vel,
             "max_abs_position_term_nm": max_unclipped_pos,
             "max_abs_velocity_term_nm": max_unclipped_vel, "cap_nm": float(cap[0]),
-            "saturated_actuator_steps": classes, "velocity_sign_flips": sign_flips}
+            "saturated_actuator_steps": classes, "max_force_mismatch_nm": max_mismatch, "velocity_sign_flips": sign_flips}
 
 
 def main(argv=None):
@@ -173,6 +180,8 @@ def main(argv=None):
             print(f"{n:<10} {r['max_abs_error_rad'][i]:11.5f} {r['max_abs_velocity_rad_s'][i]:13.3f} "
                   f"{r['max_abs_position_term_nm'][i]:13.5f} {r['max_abs_velocity_term_nm'][i]:14.5f} "
                   f"{int(r['velocity_sign_flips'][i]):14d}")
+        print(f"max |clip(kp*e - kv*qd) - actuator_force| over the hold: "
+              f"{r['max_force_mismatch_nm']:.2e} N.m (sampled state matches the force)")
         print("saturated actuator-steps by which term alone reaches the cap:",
               r["saturated_actuator_steps"])
     return 0
