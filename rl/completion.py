@@ -118,13 +118,15 @@ def why_hashes_ok(rec):
             and rec.get("pair_id") == pair_identity(z, n, rec.get("seed"), rec.get("n_envs")))
 
 
-def artifact_problems(seed_dir, seeds, n_envs, target):
+def artifact_problems(seed_dir, seeds, n_envs, target, hashes=None):
     """Reasons seed_dir is not a finished, registered run (empty = ok).
 
     The single validation shared by eval's eligibility() and the notebook gate seed_complete():
     the whole artifact set (final.zip, final_vecnorm.pkl, run_complete.json, complete.json) must
     exist and both records must be strictly typed and agree with the run asked for.
     seeds: iterable of accepted training seeds; n_envs/target: required values.
+    hashes: optional (final.zip sha256, final_vecnorm.pkl sha256) of the pair the caller actually
+    loaded; judged against the records instead of re-hashing whatever is at the path now.
     """
     d = Path(seed_dir)
     why = [f"missing {n}" for n in FINAL_FILES + (ELIGIBILITY_RECORD, RECORD)
@@ -158,9 +160,11 @@ def artifact_problems(seed_dir, seeds, n_envs, target):
             and not _is_finite_number(rec["max_wall_seconds"]):
         why.append(f"max_wall_seconds {rec['max_wall_seconds']!r} is not a finite number")
     try:
-        if sha256_file(d / "final.zip") != rec.get("final_sha256"):
+        zsha, nsha = hashes if hashes is not None else (sha256_file(d / "final.zip"),
+                                                        sha256_file(d / "final_vecnorm.pkl"))
+        if zsha != rec.get("final_sha256"):
             why.append("checkpoint hash does not match the recorded final checkpoint")
-        if sha256_file(d / "final_vecnorm.pkl") != rec.get("final_vecnorm_sha256"):
+        if nsha != rec.get("final_vecnorm_sha256"):
             why.append("normalisation file hash does not match the recorded one")
     except OSError as exc:
         why.append(f"cannot hash checkpoint files: {exc}")
@@ -183,13 +187,13 @@ def artifact_problems(seed_dir, seeds, n_envs, target):
     return why
 
 
-def identity_problems(model_path, seeds, n_envs, target):
+def identity_problems(model_path, seeds, n_envs, target, hashes=None):
     """artifact_problems() for the run that model_path belongs to; model_path must be its final.zip."""
     model_path = Path(model_path)
     why = []
     if model_path.name != "final.zip":
         why.append("checkpoint is not the run's final.zip")
-    return why + [w for w in artifact_problems(model_path.parent, seeds, n_envs, target)
+    return why + [w for w in artifact_problems(model_path.parent, seeds, n_envs, target, hashes)
                   if w not in why]
 
 

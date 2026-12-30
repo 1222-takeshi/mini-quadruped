@@ -109,6 +109,43 @@ class EvalGuardTest(unittest.TestCase):
             f.write(b"x")
         self.assertFalse(tp.eligibility(final)[0])
 
+    def test_eligibility_bound_to_evaluated_pair_when_swapped_mid_evaluation(self):
+        import shutil
+        from unittest import mock
+        reg = tp.REGISTERED
+        run = self.root / "swap" / "seed0"
+        shutil.copytree(self.root / "run", run)
+        # The evaluated pair (real, loadable) is NOT the publication the records describe.
+        evaluated = ((run / "final.zip").read_bytes(), (run / "final_vecnorm.pkl").read_bytes())
+        (run / "final.zip").write_bytes(b"published-model")
+        (run / "final_vecnorm.pkl").write_bytes(b"published-norm")
+        rec = tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
+                                  reg["total_timesteps"], 0.0, reg["total_timesteps"])
+        write_record(run, reg["total_timesteps"], reg["total_timesteps"], rec["pair_id"])
+        self.assertTrue(tp.eligibility(run / "final.zip")[0])   # the published pair is eligible
+        (run / "final.zip").write_bytes(evaluated[0])
+        (run / "final_vecnorm.pkl").write_bytes(evaluated[1])
+        self.assertFalse(tp.eligibility(run / "final.zip")[0])  # the evaluated pair is not
+
+        real_close = tp.QuadrupedEnv.close
+
+        def swap_then_close(env):  # after load and episodes, before the eligibility decision
+            (run / "final.zip").write_bytes(b"published-model")
+            (run / "final_vecnorm.pkl").write_bytes(b"published-norm")
+            return real_close(env)
+
+        out = self.root / "swap_out"
+        with mock.patch.object(tp.QuadrupedEnv, "close", swap_then_close):
+            tp.main(["eval", "--checkpoint", str(run / "final.zip"), "--out", str(out),
+                     "--episodes", "1", "--steps", "5", "--no-video"])
+        self.assertTrue(tp.eligibility(run / "final.zip")[0])   # path now holds eligible pair
+        d = json.loads((out / "eval.json").read_text())["summary"]
+        self.assertFalse(d["scoring_eligible"])
+        self.assertIsNone(d["acceptance_if_registered"])
+        self.assertTrue(any("hash" in w for w in d["eligibility_reasons"]))
+        self.assertEqual(d["artifacts"]["checkpoint_sha256"], tp.sha256_file(run / "final.zip")
+                         if False else __import__("hashlib").sha256(evaluated[0]).hexdigest())
+
     def test_stochastic_output(self):
         out = self.root / "s"
         tp.main(["eval", "--checkpoint", self.ckpt, "--out", str(out), "--stochastic",
