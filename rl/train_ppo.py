@@ -136,6 +136,7 @@ def train(args):
         # below the target and train to the target through the normal path.
         candidates = checkpoint_candidates(out / "checkpoints", below=args.total_timesteps)
         skipped = []
+        overshoot = []  # verified, same-configuration pairs already at/over the target
         rollout = args.n_envs * PPO_KWARGS["n_steps"]
         for cand in candidates:
             norm_file = cand.with_name(cand.stem + "_vecnorm.pkl")
@@ -175,8 +176,18 @@ def train(args):
             # at the end of the first rollout reaching the cadence step), with the publication
             # record, and still leave something to train.
             span = max(meta["checkpoint_freq"], rollout)
-            if not (got == meta["timesteps"] and name_steps <= got < name_steps + span
-                    and got % rollout == 0 and got < args.total_timesteps):
+            consistent = (got == meta["timesteps"] and name_steps <= got < name_steps + span
+                          and got % rollout == 0)
+            if consistent and got >= args.total_timesteps:
+                # Not corrupt: the first rollout past the cadence step overshot the target.
+                # Never the final model (saved before its update), so not resumable either.
+                overshoot.append(cand.name)
+                skipped.append(f"{cand.name}: verified but holds {got} >= target "
+                               f"{args.total_timesteps} timesteps")
+                print(f"WARNING: checkpoint {cand.name} holds {got} timesteps, at or over "
+                      "the target; not resumable, trying an older one", flush=True)
+                continue
+            if not (consistent and got < args.total_timesteps):
                 skipped.append(f"{cand.name}: loaded {got} timesteps, record says "
                                f"{meta['timesteps']}, target {args.total_timesteps}")
                 print(f"WARNING: checkpoint {cand.name} holds {got} timesteps, inconsistent "
@@ -185,7 +196,12 @@ def train(args):
             venv, model, resumed = cand_venv, cand_model, cand
             venv.training = True
             break
-        if resumed is None and candidates:
+        if resumed is None and candidates and len(overshoot) == len(skipped):
+            # Only verified at-target/overshoot pairs: nothing corrupt to protect, so train
+            # this seed from scratch (the new run rewrites those checkpoints) and publish.
+            print(f"only verified checkpoints at or over the target ({', '.join(overshoot)}); "
+                  "restarting from scratch", flush=True)
+        elif resumed is None and candidates:
             venv.close()
             raise ResumeError(
                 f"no usable checkpoint/normalizer pair in {out / 'checkpoints'}; tried:\n  "
