@@ -64,11 +64,13 @@ def write_completion(out, seed, n_envs, target, done, max_wall_seconds, optimise
     return rec
 
 
-def eligibility(model_path):
+def eligibility(model_path, hashes=None):
     """(eligible, reasons): is this the final checkpoint of a completed registered run?
 
     The preregistration scores only the final checkpoint of a training seed; smoke,
     wall-clock-limited and intermediate checkpoints are not scored.
+    hashes: (checkpoint sha256, normaliser sha256) of the pair that was actually loaded; the
+    decision is made for exactly those artifacts, not for whatever is at the path now.
     """
     model_path = Path(model_path)
     seeds = REGISTERED_SEEDS
@@ -76,7 +78,7 @@ def eligibility(model_path):
     if m:  # a seed<N> folder must hold seed N's run (e.g. not seed 0's set copied under seed1)
         seeds = tuple(s for s in REGISTERED_SEEDS if s == int(m.group(1)))
     why = identity_problems(model_path, seeds, REGISTERED["n_envs"],
-                            REGISTERED["total_timesteps"])
+                            REGISTERED["total_timesteps"], hashes)
     return not why, why
 
 
@@ -442,7 +444,8 @@ def evaluate(args):
             frac_steps_saturated=sat / n, mean_feet_in_contact=feet / n))
     env.close()
 
-    eligible, reasons = eligibility(model_path)
+    eligible, reasons = eligibility(
+        model_path, (artifacts["checkpoint_sha256"], artifacts["vecnorm_sha256"]))
     dist = [e["forward_distance_m"] for e in episodes]
     up = [e["time_upright_s"] for e in episodes]
     summary = dict(
