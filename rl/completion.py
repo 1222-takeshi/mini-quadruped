@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 
 FINAL_FILES = ("final.zip", "final_vecnorm.pkl")
 RECORD = "complete.json"
@@ -44,7 +45,12 @@ def _is_int(v):
 
 
 def _is_finite_number(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:  # a JSON integer too large for a float, e.g. 10**400
+        return False
 
 
 def artifact_problems(seed_dir, seeds, n_envs, target):
@@ -97,6 +103,9 @@ def artifact_problems(seed_dir, seeds, n_envs, target):
             why.append(f"{RECORD} timesteps are not integers")
         elif ctotal != target or cdone < ctotal:
             why.append(f"{RECORD} says {cdone} of {ctotal} timesteps, registered target {target}")
+        elif cdone != done:
+            why.append(f"{RECORD} timesteps_done {cdone} disagrees with "
+                       f"{ELIGIBILITY_RECORD} timesteps_done {done!r}")
     return why
 
 
@@ -120,6 +129,39 @@ def clear_artifacts(seed_dir):
     d = Path(seed_dir)
     for n in (RECORD, ELIGIBILITY_RECORD) + FINAL_FILES:
         (d / n).unlink(missing_ok=True)
+
+
+def stage_artifacts(seed_dir):
+    """Move any published final set aside (not deleted) so a failed run can restore it.
+
+    Returns the staging directory, or None if there was nothing to stage."""
+    d = Path(seed_dir)
+    present = [n for n in (RECORD, ELIGIBILITY_RECORD) + FINAL_FILES if (d / n).exists()]
+    if not present:
+        return None
+    stage = d / ".staged_final"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir()
+    for n in present:
+        os.replace(d / n, stage / n)
+    return stage
+
+
+def restore_artifacts(seed_dir, stage):
+    """Put a staged final set back, replacing any partial files the failed run left."""
+    if stage is None:
+        return
+    d = Path(seed_dir)
+    for n in (RECORD, ELIGIBILITY_RECORD) + FINAL_FILES:
+        (d / n).unlink(missing_ok=True)
+    for f in Path(stage).iterdir():
+        os.replace(f, d / f.name)
+    shutil.rmtree(stage, ignore_errors=True)
+
+
+def discard_staged(stage):
+    if stage is not None:
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def write_record(seed_dir, timesteps_done, total_timesteps):

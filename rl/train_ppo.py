@@ -27,9 +27,9 @@ os.environ.setdefault("MUJOCO_GL", "egl")  # headless; must precede the mujoco i
 
 import numpy as np  # noqa: E402
 
-from rl.completion import (ELIGIBILITY_RECORD as COMPLETION_FILE, clear_artifacts,
-                           identity_problems, seed_complete, sha256_file,
-                           write_record)  # noqa: E402
+from rl.completion import (ELIGIBILITY_RECORD as COMPLETION_FILE, discard_staged,
+                           identity_problems, restore_artifacts, seed_complete, sha256_file,
+                           stage_artifacts, write_record)  # noqa: E402
 from rl.quadruped_env import CONTROL_DT, QuadrupedEnv  # noqa: E402
 
 # Registered hyperparameters (docs/RL_GAIT_PREREGISTRATION.md).
@@ -178,6 +178,7 @@ def train(args):
     # abandons the rollout being collected before its update, so its steps never count.
     optimised = [done0]
     stopped = [False]
+    staged = [None]
     next_ckpt = [(done0 // args.checkpoint_freq + 1) * args.checkpoint_freq]
 
     class Log(BaseCallback):
@@ -195,6 +196,11 @@ def train(args):
                 stopped[0] = True
                 return False
             return True
+
+        def _on_training_start(self):
+            # learn() setup (env reset, logger, buffers) has succeeded: only now replace the
+            # previous publication. It is restored if the run then fails before republishing.
+            staged[0] = stage_artifacts(out)
 
         def _on_rollout_start(self):
             optimised[0] = int(self.num_timesteps)  # the previous rollout's update finished
@@ -222,23 +228,27 @@ def train(args):
         venv.save(str(out / "checkpoints" / f"{name}_vecnorm.pkl"))
 
     callback = Log()  # logger initialised: nothing below can fail before training starts
-    clear_artifacts(out)  # training will run: drop any partial final set; republished, record last
-    model.learn(total_timesteps=remaining, callback=callback,
-                reset_num_timesteps=False)
-    model.save(out / "final")
-    venv.save(str(out / "final_vecnorm.pkl"))
-    (out / "train_config.json").write_text(json.dumps(
-        dict(seed=args.seed, n_envs=args.n_envs, total_timesteps=args.total_timesteps,
-             timesteps_done=int(model.num_timesteps), checkpoint_freq=args.checkpoint_freq,
-             max_wall_seconds=args.max_wall_seconds,
-             registered_total_timesteps=REGISTERED["total_timesteps"],
-             ppo=dict(PPO_KWARGS, policy_kwargs="pi/vf [64,64] tanh")), indent=2) + "\n")
-    write_completion(out, args.seed, args.n_envs, args.total_timesteps,
-                     int(model.num_timesteps), args.max_wall_seconds, optimised[0])
-    if optimised[0] >= args.total_timesteps:
-        write_record(out, model.num_timesteps, args.total_timesteps)  # last
-    else:
-        print("target budget not reached: no completion record written")
+    try:
+        model.learn(total_timesteps=remaining, callback=callback,
+                    reset_num_timesteps=False)
+        model.save(out / "final")
+        venv.save(str(out / "final_vecnorm.pkl"))
+        (out / "train_config.json").write_text(json.dumps(
+            dict(seed=args.seed, n_envs=args.n_envs, total_timesteps=args.total_timesteps,
+                 timesteps_done=int(model.num_timesteps), checkpoint_freq=args.checkpoint_freq,
+                 max_wall_seconds=args.max_wall_seconds,
+                 registered_total_timesteps=REGISTERED["total_timesteps"],
+                 ppo=dict(PPO_KWARGS, policy_kwargs="pi/vf [64,64] tanh")), indent=2) + "\n")
+        write_completion(out, args.seed, args.n_envs, args.total_timesteps,
+                         int(model.num_timesteps), args.max_wall_seconds, optimised[0])
+        if optimised[0] >= args.total_timesteps:
+            write_record(out, model.num_timesteps, args.total_timesteps)  # last
+        else:
+            print("target budget not reached: no completion record written")
+    except BaseException:
+        restore_artifacts(out, staged[0])  # a failed run never destroys a completed seed
+        raise
+    discard_staged(staged[0])
     print(f"saved {out / 'final.zip'} after {model.num_timesteps} timesteps")
     venv.close()
 
