@@ -214,11 +214,24 @@ def stage_artifacts(seed_dir):
 
     Returns the staging directory, or None if there was nothing to stage."""
     d = Path(seed_dir)
+    stage = d / ".staged_final"
+    if stage.exists():
+        # Left by a killed run or a failed rollback: it may hold the only copies of a completed
+        # seed. Never delete it; put its files back (overwriting same-named files, removing
+        # nothing else), or refuse and leave it in place.
+        try:
+            for f in sorted(stage.iterdir()):
+                os.replace(f, d / f.name)
+            stage.rmdir()
+        except OSError as exc:
+            raise RuntimeError(
+                f"stale staging directory {stage} could not be restored ({exc}); it may hold the "
+                f"only copy of a completed seed. Move its files back into {d} by hand, then "
+                "rerun.") from exc
+        print(f"restored files from stale staging directory {stage}", flush=True)
     present = [n for n in (RECORD, ELIGIBILITY_RECORD) + FINAL_FILES if (d / n).exists()]
     if not present:
         return None
-    stage = d / ".staged_final"
-    shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir()
     moved = []
     try:

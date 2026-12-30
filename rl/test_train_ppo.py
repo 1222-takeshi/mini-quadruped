@@ -8,6 +8,7 @@ stochastic diagnostic (Amendment 2) is added or run.
 """
 
 from pathlib import Path
+import hashlib
 import json
 import os
 import re
@@ -143,8 +144,8 @@ class EvalGuardTest(unittest.TestCase):
         self.assertFalse(d["scoring_eligible"])
         self.assertIsNone(d["acceptance_if_registered"])
         self.assertTrue(any("hash" in w for w in d["eligibility_reasons"]))
-        self.assertEqual(d["artifacts"]["checkpoint_sha256"], tp.sha256_file(run / "final.zip")
-                         if False else __import__("hashlib").sha256(evaluated[0]).hexdigest())
+        self.assertEqual(d["artifacts"]["checkpoint_sha256"],
+                         hashlib.sha256(evaluated[0]).hexdigest())
 
     def test_stochastic_output(self):
         out = self.root / "s"
@@ -524,6 +525,41 @@ class DisconnectResumeTest(unittest.TestCase):
                 self.assertEqual((out / n).read_bytes(), before[n], n)
             self.assertTrue(seed_complete(out, 512, 0, 1))
             self.assertFalse((out / ".staged_final").exists())
+
+    def test_stale_stage_is_recovered_not_wiped(self):
+        names = ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json")
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = ["train", "--out", str(out), "--n-envs", "1", "--checkpoint-freq", "256"]
+            tp.main(base + ["--total-timesteps", "512"])
+            before = {n: (out / n).read_bytes() for n in names}
+            # A killed run / failed rollback: part of the set sits only in the stale stage.
+            stale = out / ".staged_final"
+            stale.mkdir()
+            for n in names[:2]:
+                os.replace(out / n, stale / n)
+            stage = completion.stage_artifacts(out)  # must recover, not wipe, the stale stage
+            self.assertEqual(sorted(p.name for p in stage.iterdir()), sorted(names))
+            completion.restore_artifacts(out, stage)
+            for n in names:
+                self.assertEqual((out / n).read_bytes(), before[n], n)
+            self.assertFalse(stale.exists())
+            self.assertTrue(seed_complete(out, 512, 0, 1))
+
+    def test_resume_overshoot_plus_corrupt_older_pair_raises_recovery(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = ["train", "--out", str(out), "--n-envs", "1", "--checkpoint-freq", "299",
+                    "--total-timesteps", "300"]
+            tp.main(base)
+            ck = out / "checkpoints"
+            self.assertEqual(self._pair_meta(ck, 299)["timesteps"], 512)  # verified overshoot
+            (ck / "ckpt_100.zip").write_bytes(b"corrupt")
+            (ck / "ckpt_100_vecnorm.pkl").write_bytes(b"corrupt")
+            for n in ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json"):
+                (out / n).unlink()
+            with self.assertRaisesRegex(tp.ResumeError, "Recovery:"):
+                tp.main(base + ["--resume"])
 
     def test_restore_removes_partial_files_of_failed_run(self):
         with tempfile.TemporaryDirectory() as t:
