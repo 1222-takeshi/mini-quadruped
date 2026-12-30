@@ -15,7 +15,6 @@ Results describe the simulation only, not real servos.
 
 import argparse
 import csv
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -28,7 +27,8 @@ os.environ.setdefault("MUJOCO_GL", "egl")  # headless; must precede the mujoco i
 import numpy as np  # noqa: E402
 
 from rl.completion import (ELIGIBILITY_RECORD as COMPLETION_FILE, clear_artifacts,
-                           seed_complete, write_record)  # noqa: E402
+                           identity_problems, seed_complete, sha256_file,
+                           write_record)  # noqa: E402
 from rl.quadruped_env import CONTROL_DT, QuadrupedEnv  # noqa: E402
 
 # Registered hyperparameters (docs/RL_GAIT_PREREGISTRATION.md).
@@ -42,23 +42,15 @@ REGISTERED = dict(total_timesteps=3_000_000, n_envs=16, checkpoint_freq=100_000,
 REGISTERED_SEEDS = (0, 1, 2)
 
 
-def _sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def write_completion(out, seed, n_envs, target, done, max_wall_seconds):
     """Record of a finished training run and the identity of its final checkpoint."""
     out = Path(out)
     rec = dict(seed=seed, n_envs=n_envs, target_timesteps=target,
                timesteps_done=done, target_reached=bool(done >= target),
                max_wall_seconds=max_wall_seconds,
-               final_checkpoint="final.zip", final_sha256=_sha256(out / "final.zip"),
+               final_checkpoint="final.zip", final_sha256=sha256_file(out / "final.zip"),
                final_vecnorm="final_vecnorm.pkl",
-               final_vecnorm_sha256=_sha256(out / "final_vecnorm.pkl"))
+               final_vecnorm_sha256=sha256_file(out / "final_vecnorm.pkl"))
     (out / COMPLETION_FILE).write_text(json.dumps(rec, indent=2) + "\n")
 
 
@@ -68,36 +60,8 @@ def eligibility(model_path):
     The preregistration scores only the final checkpoint of a training seed; smoke,
     wall-clock-limited and intermediate checkpoints are not scored.
     """
-    model_path = Path(model_path)
-    rec_path = model_path.parent / COMPLETION_FILE
-    if not rec_path.is_file():
-        return False, [f"no {COMPLETION_FILE} next to the checkpoint (no completed run)"]
-    try:
-        rec = json.loads(rec_path.read_text())
-    except ValueError:
-        return False, [f"{COMPLETION_FILE} unreadable"]
-    why = []
-    if model_path.name != "final.zip" or rec.get("final_checkpoint") != "final.zip":
-        why.append("checkpoint is not the run's final.zip")
-    if rec.get("seed") not in REGISTERED_SEEDS:
-        why.append(f"seed {rec.get('seed')!r} is not a registered training seed")
-    if rec.get("n_envs") != REGISTERED["n_envs"]:
-        why.append(f"n_envs {rec.get('n_envs')!r} != registered {REGISTERED['n_envs']}")
-    if rec.get("target_timesteps") != REGISTERED["total_timesteps"]:
-        why.append(f"target {rec.get('target_timesteps')!r} timesteps != registered "
-                   f"{REGISTERED['total_timesteps']}")
-    done = rec.get("timesteps_done")
-    if not (rec.get("target_reached") and isinstance(done, int)
-            and done >= REGISTERED["total_timesteps"]):
-        why.append(f"training incomplete: {done!r} timesteps done")
-    try:
-        if _sha256(model_path) != rec.get("final_sha256"):
-            why.append("checkpoint hash does not match the recorded final checkpoint")
-        norm = model_path.parent / (model_path.stem + "_vecnorm.pkl")
-        if _sha256(norm) != rec.get("final_vecnorm_sha256"):
-            why.append("normalisation file hash does not match the recorded one")
-    except OSError as exc:
-        why.append(f"cannot hash checkpoint files: {exc}")
+    why = identity_problems(model_path, REGISTERED_SEEDS, REGISTERED["n_envs"],
+                            REGISTERED["total_timesteps"])
     return not why, why
 
 
@@ -139,7 +103,7 @@ def train(args):
                                    activation_fn=torch.nn.Tanh)
     resumed = None
     if args.resume:
-        if seed_complete(out, args.total_timesteps):
+        if seed_complete(out, args.total_timesteps, args.seed, args.n_envs):
             print(f"{out} already complete (final artifacts and complete.json); nothing to do")
             venv.close()
             return
@@ -147,7 +111,6 @@ def train(args):
         # above the target is never used as the final model: resume from the newest one
         # below the target and train to the target through the normal path.
         resumed = latest_checkpoint(out / "checkpoints", below=args.total_timesteps)
-    clear_artifacts(out)  # drop any partial final set; republished below, record last
     if resumed is not None:
         # Continue from the newest checkpoint: weights, optimiser state, normalisation
         # statistics and timestep count. Env and RNG state are not restored.
@@ -164,6 +127,7 @@ def train(args):
         print(f"already at {done0} >= {args.total_timesteps} timesteps; nothing to train")
         venv.close()
         return
+    clear_artifacts(out)  # training will run: drop any partial final set; republished, record last
 
     start = time.time()
     next_ckpt = [(done0 // args.checkpoint_freq + 1) * args.checkpoint_freq]

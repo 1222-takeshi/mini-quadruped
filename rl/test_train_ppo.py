@@ -9,18 +9,21 @@ stochastic diagnostic (Amendment 2) is added or run.
 
 from pathlib import Path
 import json
+import os
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from rl.completion import ELIGIBILITY_RECORD, seed_complete, write_record
+from rl.completion import ELIGIBILITY_RECORD, identity_problems, seed_complete, sha256_file, write_record
 
 try:
     from rl import train_ppo as tp
     import stable_baselines3  # noqa: F401
-except ImportError:  # CI runners without the optional RL dependencies
+except ImportError:  # runners without the optional RL dependencies
+    if os.environ.get("REQUIRE_RL_DEPS"):  # CI installs them: a skip would hide the tests
+        raise
     tp = None
 
 
@@ -114,44 +117,74 @@ class EvalGuardTest(unittest.TestCase):
 class SeedCompleteTest(unittest.TestCase):
     """Completion logic and the notebook skip/evaluate gate (stdlib only)."""
 
-    def make(self, d, files=("final.zip", "final_vecnorm.pkl"), record=(512, 512)):
+    def make(self, d, files=("final.zip", "final_vecnorm.pkl"), record=(512, 512), **ident):
         for n in files:
             (d / n).write_bytes(b"x")
         if record:
-            (d / ELIGIBILITY_RECORD).write_text("{}")  # identity record (content: eval)
+            rec = dict(seed=0, n_envs=16, target_timesteps=512, timesteps_done=512,
+                       target_reached=True, final_checkpoint="final.zip")
+            if (d / "final.zip").is_file() and (d / "final_vecnorm.pkl").is_file():
+                rec.update(final_sha256=sha256_file(d / "final.zip"),
+                           final_vecnorm_sha256=sha256_file(d / "final_vecnorm.pkl"))
+            rec.update(ident)
+            (d / ELIGIBILITY_RECORD).write_text(json.dumps(rec))
             write_record(d, *record)
+
+    def gate(self, d, total=512, seed=0, n_envs=16):
+        return seed_complete(d, total, seed, n_envs)
 
     def test_requires_full_set(self):
         with tempfile.TemporaryDirectory() as t:
             d = Path(t)
-            self.assertFalse(seed_complete(d, 512))
+            self.assertFalse(self.gate(d))
             self.make(d, files=("final.zip",), record=None)  # old notebook's "done"
-            self.assertFalse(seed_complete(d, 512))
-            self.make(d, files=("final.zip", "final_vecnorm.pkl"), record=None)
-            self.assertFalse(seed_complete(d, 512))
+            self.assertFalse(self.gate(d))
+            self.make(d, record=None)
+            self.assertFalse(self.gate(d))
             write_record(d, 512, 512)
-            self.assertFalse(seed_complete(d, 512))  # no run_complete.json: not eligible
-            (d / ELIGIBILITY_RECORD).write_text("{}")
-            self.assertTrue(seed_complete(d, 512))
+            self.assertFalse(self.gate(d))  # no run_complete.json: not eligible
+            self.make(d)
+            self.assertTrue(self.gate(d))
             (d / "final_vecnorm.pkl").unlink()
-            self.assertFalse(seed_complete(d, 512))
+            self.assertFalse(self.gate(d))
 
     def test_record_must_reach_target(self):
         with tempfile.TemporaryDirectory() as t:
             d = Path(t)
             self.make(d, record=(256, 512))
-            self.assertFalse(seed_complete(d, 512))
+            self.assertFalse(self.gate(d))
             self.make(d, record=(512, 512))
-            self.assertFalse(seed_complete(d, 1024))  # different budget
+            self.assertFalse(self.gate(d, total=1024))  # different budget
             (d / "complete.json").write_text("{not json")
-            self.assertFalse(seed_complete(d, 512))
+            self.assertFalse(self.gate(d))
+
+    def test_gate_rejects_mismatched_identity_record(self):
+        # Each real run_complete.json below disagrees with the run the notebook asks for.
+        cases = [dict(seed=1), dict(n_envs=8), dict(target_timesteps=256),
+                 dict(final_sha256="0" * 64), dict(final_vecnorm_sha256="0" * 64),
+                 dict(target_reached=False), dict(timesteps_done=100)]
+        for bad in cases:
+            with tempfile.TemporaryDirectory() as t:
+                d = Path(t)
+                self.make(d, **bad)
+                self.assertFalse(self.gate(d), bad)
+                self.assertTrue(identity_problems(d / "final.zip", (0,), 16, 512), bad)
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self.make(d)
+            self.assertTrue(self.gate(d))
+            (d / "final.zip").write_bytes(b"changed after the record")  # hash drift
+            self.assertFalse(self.gate(d))
 
     def test_notebook_uses_gate(self):
         nb = json.loads((Path(__file__).parent / "colab_rl_gait.ipynb").read_text())
         src = "\n".join("".join(c["source"]) for c in nb["cells"])
         self.assertNotIn("os.path.exists(f'{OUT}/seed{SEED}/final.zip')", src)
-        self.assertIn("from rl.completion import seed_complete", src)
-        self.assertGreaterEqual(src.count("seed_complete(f'{OUT}/seed{SEED}', 3000000)"), 3)
+        gated = [c for c in nb["cells"] if "seed_complete(" in "".join(c["source"])]
+        self.assertGreaterEqual(len(gated), 3)
+        for c in gated:  # each cell must run alone after a kernel restart
+            self.assertIn("from rl.completion import seed_complete", "".join(c["source"]))
+        self.assertGreaterEqual(src.count("seed_complete(f'{OUT}/seed{SEED}', 3000000, SEED, 16)"), 3)
 
 
 @unittest.skipIf(tp is None, "stable-baselines3/mujoco not installed")
@@ -165,10 +198,10 @@ class DisconnectResumeTest(unittest.TestCase):
             for n in ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json"):
                 (out / n).unlink()
             self.assertTrue((out / "checkpoints" / "ckpt_512.zip").exists())
-            self.assertFalse(seed_complete(out, 512))
+            self.assertFalse(seed_complete(out, 512, 0, 1))
             ckpt_before = (out / "checkpoints" / "ckpt_512.zip").read_bytes()
             tp.main(base + ["--total-timesteps", "512", "--resume"])
-            self.assertTrue(seed_complete(out, 512))
+            self.assertTrue(seed_complete(out, 512, 0, 1))
             rec = json.loads((out / "complete.json").read_text())
             self.assertGreaterEqual(rec["timesteps_done"], 512)
             # Published by training (from ckpt_256 + the final update), not by renaming
@@ -184,6 +217,17 @@ class DisconnectResumeTest(unittest.TestCase):
             tp.main(base + ["--total-timesteps", "512", "--resume"])
             self.assertEqual((out / "complete.json").stat().st_mtime_ns, stamp)
             self.assertEqual((out / "run_complete.json").stat().st_mtime_ns, ide)
+
+    def test_no_training_keeps_finals(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = ["train", "--out", str(out), "--n-envs", "1", "--checkpoint-freq", "256"]
+            tp.main(base + ["--total-timesteps", "512"])
+            before = {n: (out / n).read_bytes() for n in
+                      ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json")}
+            tp.main(base + ["--total-timesteps", "0"])  # remaining <= 0: nothing trains
+            for n, b in before.items():
+                self.assertEqual((out / n).read_bytes(), b, n)
 
     def test_latest_checkpoint_below(self):
         with tempfile.TemporaryDirectory() as t:

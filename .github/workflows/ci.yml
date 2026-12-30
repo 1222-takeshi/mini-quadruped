@@ -48,10 +48,15 @@ jobs:
       - name: Test MJCF generation (MuJoCo load skipped if not installed)
         run: python3 tools/test_make_mjcf.py
 
-      - name: Test RL environment (skipped if RL dependencies are not installed)
+      - name: Install RL dependencies
+        run: python3 -m pip install -q -r rl/requirements.txt
+
+      - name: Test RL environment
         run: python3 rl/test_env.py
 
-      - name: Test RL eval guard (skipped if RL dependencies are not installed)
+      - name: Test RL eval guard (RL dependencies are required here, never skipped)
+        env:
+          REQUIRE_RL_DEPS: "1"
         run: python3 rl/test_train_ppo.py
 
       - name: Check large quadruped simulation inputs
