@@ -51,6 +51,9 @@ jobs:
       - name: Test RL environment (skipped if RL dependencies are not installed)
         run: python3 rl/test_env.py
 
+      - name: Test RL eval guard (skipped if RL dependencies are not installed)
+        run: python3 rl/test_train_ppo.py
+
       - name: Check large quadruped simulation inputs
         run: python3 tools/check_large_sim_inputs.py
 
