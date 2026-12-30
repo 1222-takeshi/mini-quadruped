@@ -1,0 +1,349 @@
+{
+  "schema": "session-plan",
+  "schema_version": 1,
+  "name": "gait_tuning",
+  "description": "First gait-tuning session plan. Assumes the robot already stands: run preflight, session1_arrival_inspection.json and servo_bench.json first. Using only existing Nano serial commands (n, c, s, g, p, u, i, ? per docs/BRINGUP.md; this plan sends ?, i, n, u, g), it walks a legs-in-air trot at duty 0.60 (stride 36 mm firmware default, turn 0; the first of the two duty values with recorded host sweep results in docs/DUTY_STUDY.md and the stability tool), then legs-in-air duty 0.65, then a short hand-supported floor trot at duty 0.60. Those sources are kinematic margin and simulation comparisons only; they do not show that either duty walks, so every outcome is recorded as free-text observation (visible stability, veer direction, any fall and its direction) with no numeric pass/fail criteria.",
+  "serial": {
+    "baud_rate": 9600,
+    "timeout_s": 1.0,
+    "read_boot_banner": true,
+    "boot_banner_pattern": "^cmds: n=neutral, c=center90,"
+  },
+  "required_fields": [
+    {
+      "key": "pca9685_boot_status",
+      "description": "PCA9685 startup probe result reported by `i` before any gait command.",
+      "source": "serial_capture"
+    },
+    {
+      "key": "pca9685_write_failures_after",
+      "description": "PCA9685 write_failures counter reported by `i` after the last gait stage.",
+      "source": "serial_capture"
+    },
+    {
+      "key": "support_setup_note",
+      "description": "How the robot was suspended for the legs-in-air stages and supported for the floor stage (free text).",
+      "source": "operator_note"
+    },
+    {
+      "key": "stability_air_d060",
+      "description": "Visible stability during the legs-in-air trot, duty 0.60 (free text, observation only).",
+      "source": "operator_note"
+    },
+    {
+      "key": "veer_air_d060",
+      "description": "Veer direction during the legs-in-air trot, duty 0.60 (e.g. 'left', 'right', 'none seen', or free text).",
+      "source": "operator_note"
+    },
+    {
+      "key": "fall_air_d060",
+      "description": "Any fall during the legs-in-air trot, duty 0.60 and its direction (e.g. 'none', 'fell forward', 'fell to the left').",
+      "source": "operator_note"
+    },
+    {
+      "key": "stability_air_d065",
+      "description": "Visible stability during the legs-in-air trot, duty 0.65 (free text, observation only).",
+      "source": "operator_note"
+    },
+    {
+      "key": "veer_air_d065",
+      "description": "Veer direction during the legs-in-air trot, duty 0.65 (e.g. 'left', 'right', 'none seen', or free text).",
+      "source": "operator_note"
+    },
+    {
+      "key": "fall_air_d065",
+      "description": "Any fall during the legs-in-air trot, duty 0.65 and its direction (e.g. 'none', 'fell forward', 'fell to the left').",
+      "source": "operator_note"
+    },
+    {
+      "key": "stability_floor_d060",
+      "description": "Visible stability during the short supported floor trot, duty 0.60 (free text, observation only).",
+      "source": "operator_note"
+    },
+    {
+      "key": "veer_floor_d060",
+      "description": "Veer direction during the short supported floor trot, duty 0.60 (e.g. 'left', 'right', 'none seen', or free text).",
+      "source": "operator_note"
+    },
+    {
+      "key": "fall_floor_d060",
+      "description": "Any fall during the short supported floor trot, duty 0.60 and its direction (e.g. 'none', 'fell forward', 'fell to the left').",
+      "source": "operator_note"
+    }
+  ],
+  "stages": [
+    {
+      "id": "preflight",
+      "type": "preflight",
+      "title": "Pre-session artifact validation",
+      "checks": [
+        "profile_validity",
+        "dynamics_inputs_validity",
+        "firmware_compile_size_record"
+      ]
+    },
+    {
+      "id": "gait_setup_safety",
+      "type": "physical_pause",
+      "title": "Confirm robot state and safe suspension for gait",
+      "instruction": "This plan assumes the robot already stands: arrival inspection (session1_arrival_inspection.json) and bench sessions (servo_bench.json) are done and all 8 servos are fitted and neutral-calibrated. Follow docs/BRINGUP.md power and safety rules (UBEC to PCA9685 V+, common ground, servos never from Nano 5 V or USB). Suspend the robot with feet free of the desk for the legs-in-air stages, with the battery/UBEC leads clear of every leg sweep. Describe the setup below.",
+      "safety_confirmation": "Confirm wiring matches docs/BRINGUP.md, the robot is suspended with feet clear and nothing in the leg sweep paths, and it is safe to power rails and send gait commands.",
+      "captures": [
+        {
+          "key": "support_setup_note",
+          "prompt": "How the robot is suspended / will be supported (free text; leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "serial_init",
+      "type": "serial_commands",
+      "title": "Firmware check and PCA9685 status",
+      "steps": [
+        {
+          "id": "help_banner",
+          "command": "?",
+          "expected_pattern": "^cmds: n=neutral, c=center90,",
+          "description": "Verify Nano firmware command help reply."
+        },
+        {
+          "id": "pca_status_before",
+          "command": "i",
+          "expected_pattern": "^pca9685 boot=(?P<pca9685_boot_status>present|absent) write_failures=(?P<pca9685_write_failures_before>[0-9]+) last_channel=(?P<pca9685_last_channel_before>-1|[0-7])$",
+          "description": "Read latched PCA9685 status before any gait command."
+        },
+        {
+          "id": "neutral_initial",
+          "command": "n",
+          "expected_pattern": "^neutral$",
+          "description": "Command neutral pose."
+        }
+      ]
+    },
+    {
+      "id": "serial_start_air_d060",
+      "type": "serial_commands",
+      "title": "Start legs-in-air trot, duty 0.60",
+      "steps": [
+        {
+          "id": "neutral_air_d060",
+          "command": "n",
+          "expected_pattern": "^neutral$",
+          "description": "Command neutral pose (also stops any gait)."
+        },
+        {
+          "id": "params_air_d060",
+          "command": "u 36 0.60 0",
+          "expected_pattern": "^ok$",
+          "description": "Set gait parameters: stride 36 (firmware default), duty 0.60, turn 0. Applied at the next gait start."
+        },
+        {
+          "id": "gait_on_air_d060",
+          "command": "g",
+          "expected_pattern": "^gait on$",
+          "description": "Start gait (500 ms blend from the neutral pose; cycle stays at the firmware default 1600 ms)."
+        }
+      ]
+    },
+    {
+      "id": "observe_air_d060",
+      "type": "physical_pause",
+      "title": "Observe legs-in-air trot, duty 0.60",
+      "instruction": "Legs in the air: robot suspended on the stand with all four feet clear of the desk. Gait is running now. Watch the frame and record visible stability (free text), the direction of any veer, and any fall and which way it went. Observation only; no numeric pass/fail criteria. If a servo stalls, buzzes continuously, a link binds, the Nano resets, or the UBEC or battery gets hot, disconnect servo power at once (the runner cannot send commands while this pause is open).",
+      "safety_confirmation": "Confirm the gait run has been observed for as long as you intend and it is safe to send `g` to stop the gait.",
+      "captures": [
+        {
+          "key": "stability_air_d060",
+          "prompt": "Visible stability during the legs-in-air trot, duty 0.60 (free text; leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "veer_air_d060",
+          "prompt": "Veer direction during the legs-in-air trot, duty 0.60 (free text; leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "fall_air_d060",
+          "prompt": "Any fall during the legs-in-air trot, duty 0.60 and its direction (free text, 'none' if none; leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "serial_stop_air_d060",
+      "type": "serial_commands",
+      "title": "Stop legs-in-air trot, duty 0.60",
+      "steps": [
+        {
+          "id": "gait_off_air_d060",
+          "command": "g",
+          "expected_pattern": "^gait off$",
+          "description": "Stop gait; the last commanded frame is held."
+        },
+        {
+          "id": "neutral_after_air_d060",
+          "command": "n",
+          "expected_pattern": "^neutral$",
+          "description": "Return to neutral pose."
+        }
+      ]
+    },
+    {
+      "id": "serial_start_air_d065",
+      "type": "serial_commands",
+      "title": "Start legs-in-air trot, duty 0.65",
+      "steps": [
+        {
+          "id": "neutral_air_d065",
+          "command": "n",
+          "expected_pattern": "^neutral$",
+          "description": "Command neutral pose (also stops any gait)."
+        },
+        {
+          "id": "params_air_d065",
+          "command": "u 36 0.65 0",
+          "expected_pattern": "^ok$",
+          "description": "Set gait parameters: stride 36 (firmware default), duty 0.65, turn 0. Applied at the next gait start."
+        },
+        {
+          "id": "gait_on_air_d065",
+          "command": "g",
+          "expected_pattern": "^gait on$",
+          "description": "Start gait (500 ms blend from the neutral pose; cycle stays at the firmware default 1600 ms)."
+        }
+      ]
+    },
+    {
+      "id": "observe_air_d065",
+      "type": "physical_pause",
+      "title": "Observe legs-in-air trot, duty 0.65",
+      "instruction": "Legs in the air: robot suspended on the stand with all four feet clear of the desk. Gait is running now. Watch the frame and record visible stability (free text), the direction of any veer, and any fall and which way it went. Observation only; no numeric pass/fail criteria. If a servo stalls, buzzes continuously, a link binds, the Nano resets, or the UBEC or battery gets hot, disconnect servo power at once (the runner cannot send commands while this pause is open).",
+      "safety_confirmation": "Confirm the gait run has been observed for as long as you intend and it is safe to send `g` to stop the gait.",
+      "captures": [
+        {
+          "key": "stability_air_d065",
+          "prompt": "Visible stability during the legs-in-air trot, duty 0.65 (free text; leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "veer_air_d065",
+          "prompt": "Veer direction during the legs-in-air trot, duty 0.65 (free text; leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "fall_air_d065",
+          "prompt": "Any fall during the legs-in-air trot, duty 0.65 and its direction (free text, 'none' if none; leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "serial_stop_air_d065",
+      "type": "serial_commands",
+      "title": "Stop legs-in-air trot, duty 0.65",
+      "steps": [
+        {
+          "id": "gait_off_air_d065",
+          "command": "g",
+          "expected_pattern": "^gait off$",
+          "description": "Stop gait; the last commanded frame is held."
+        },
+        {
+          "id": "neutral_after_air_d065",
+          "command": "n",
+          "expected_pattern": "^neutral$",
+          "description": "Return to neutral pose."
+        }
+      ]
+    },
+    {
+      "id": "floor_transition",
+      "type": "physical_pause",
+      "title": "Lower the robot for the supported floor trot",
+      "instruction": "Lower the robot so its feet rest on the floor, powered at neutral with gait stopped. Keep a hand on or beside the frame for the whole floor stage. Clear the surroundings of anything it could fall onto.",
+      "safety_confirmation": "Confirm the robot is standing at neutral on the floor, you are supporting it by hand, and it is safe to start a short floor trot."
+    },
+    {
+      "id": "serial_start_floor_d060",
+      "type": "serial_commands",
+      "title": "Start short supported floor trot, duty 0.60",
+      "steps": [
+        {
+          "id": "neutral_floor_d060",
+          "command": "n",
+          "expected_pattern": "^neutral$",
+          "description": "Command neutral pose (also stops any gait)."
+        },
+        {
+          "id": "params_floor_d060",
+          "command": "u 36 0.60 0",
+          "expected_pattern": "^ok$",
+          "description": "Set gait parameters: stride 36 (firmware default), duty 0.60, turn 0. Applied at the next gait start."
+        },
+        {
+          "id": "gait_on_floor_d060",
+          "command": "g",
+          "expected_pattern": "^gait on$",
+          "description": "Start gait (500 ms blend from the neutral pose; cycle stays at the firmware default 1600 ms)."
+        }
+      ]
+    },
+    {
+      "id": "observe_floor_d060",
+      "type": "physical_pause",
+      "title": "Observe short supported floor trot, duty 0.60",
+      "instruction": "Supported floor trot: feet on the floor, with the operator holding or guarding the frame by hand so it cannot fall hard. Keep it short; a stage of a few cycles is enough. Gait is running now. Watch the frame and record visible stability (free text), the direction of any veer, and any fall and which way it went. Observation only; no numeric pass/fail criteria. If a servo stalls, buzzes continuously, a link binds, the Nano resets, or the UBEC or battery gets hot, disconnect servo power at once (the runner cannot send commands while this pause is open).",
+      "safety_confirmation": "Confirm the gait run has been observed for as long as you intend and it is safe to send `g` to stop the gait.",
+      "captures": [
+        {
+          "key": "stability_floor_d060",
+          "prompt": "Visible stability during the short supported floor trot, duty 0.60 (free text; leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "veer_floor_d060",
+          "prompt": "Veer direction during the short supported floor trot, duty 0.60 (free text; leave blank to mark missing)",
+          "dry_run_value": null
+        },
+        {
+          "key": "fall_floor_d060",
+          "prompt": "Any fall during the short supported floor trot, duty 0.60 and its direction (free text, 'none' if none; leave blank to mark missing)",
+          "dry_run_value": null
+        }
+      ]
+    },
+    {
+      "id": "serial_stop_floor_d060",
+      "type": "serial_commands",
+      "title": "Stop short supported floor trot, duty 0.60",
+      "steps": [
+        {
+          "id": "gait_off_floor_d060",
+          "command": "g",
+          "expected_pattern": "^gait off$",
+          "description": "Stop gait; the last commanded frame is held."
+        },
+        {
+          "id": "neutral_after_floor_d060",
+          "command": "n",
+          "expected_pattern": "^neutral$",
+          "description": "Return to neutral pose."
+        }
+      ]
+    },
+    {
+      "id": "serial_final_status",
+      "type": "serial_commands",
+      "title": "Post-session PCA9685 status check",
+      "steps": [
+        {
+          "id": "pca_status_after",
+          "command": "i",
+          "expected_pattern": "^pca9685 boot=(present|absent) write_failures=(?P<pca9685_write_failures_after>[0-9]+) last_channel=(-1|[0-7])$",
+          "description": "Read latched PCA9685 status after the last gait stage."
+        }
+      ]
+    }
+  ]
+}

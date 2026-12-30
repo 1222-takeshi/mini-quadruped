@@ -195,6 +195,9 @@ jobs:
       - name: Test servo bench plan and HILS summary tool
         run: python3 tools/test_servo_bench_summary.py
 
+      - name: Test gait tuning plan
+        run: python3 tools/test_gait_tuning_plan.py
+
       - name: Test profile apply-captures tool
         run: python3 tools/test_profile_apply_captures.py
 
