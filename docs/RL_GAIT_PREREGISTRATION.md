@@ -199,12 +199,13 @@ Setup, deliberately small and not the registered budget: training seed 0,
 timesteps), checkpoint every 8,192 steps, hard wall-clock limit 300 s, all
 other PPO settings as registered, registered (Euler) model. Python 3.12.3,
 mujoco 4.2.0, gymnasium 1.4.0, stable-baselines3 2.9.2, torch 2.16.0 (CPU),
-numpy 2.6.0, imageio 2.39.0 in `rl/.venv`. Commands:
+numpy 2.6.0, imageio 2.39.0, in a local virtual environment created from
+`rl/requirements.txt`. `PY` below is that environment's Python interpreter. Commands:
 
 ```
-rl/.venv/bin/python rl/train_ppo.py train --out OUT/run --seed 0 --n-envs 4 \
+"$PY" rl/train_ppo.py train --out OUT/run --seed 0 --n-envs 4 \
     --total-timesteps 20480 --checkpoint-freq 8192 --max-wall-seconds 300
-rl/.venv/bin/python rl/train_ppo.py eval --checkpoint OUT/run/final.zip --out OUT/eval
+"$PY" rl/train_ppo.py eval --checkpoint OUT/run/final.zip --out OUT/eval
 ```
 
 What ran:
