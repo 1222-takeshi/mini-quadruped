@@ -333,3 +333,38 @@ are not restored, so a resumed run is not bit-identical to an uninterrupted
 one. It is used by `rl/colab_rl_gait.ipynb` so a disconnected Colab session can
 continue. Locally checked: a run stopped at 12,288 steps resumed from
 `ckpt_8192` to 20,480.
+
+## Amendment 2 (2026-12-30): add a non-registered stochastic-sampling diagnostic
+
+Recorded before any registered-budget run; no full (3,000,000-step) training run has
+been started.
+
+**Change.** The registered deterministic evaluation (20 episodes, seeds 1000-1019, 500
+steps, deterministic actions) and the acceptance criteria are kept exactly as
+registered. In addition, every study-1 result write-up will report a
+stochastic-sampling evaluation of the same final checkpoints: same episode setup (seeds
+1000-1019, 500 steps, same saved normalisation), actions sampled from the policy, 5
+sampling seeds, the mean over the sampling seeds reported (per-seed values are in the
+output file). It is reported as a clearly labelled **non-registered diagnostic**.
+
+**Reason.** `docs/RL_EVAL_GAP.md` found, on a reduced-budget probe run, that the
+deterministic evaluation of a checkpoint can fall within about a second while the same
+checkpoint with sampled actions mostly stays up; the two measure different policies
+(the sampled policy and its mean). Reporting both makes that gap visible rather than
+leaving it unexplained.
+
+**The diagnostic does not count toward acceptance.** Acceptance is decided only by the
+registered deterministic evaluation and the registered criteria. A good or bad
+diagnostic result neither passes nor fails a seed and cannot be used to replace or
+reinterpret the registered result.
+
+**Not changed.** Nothing else changes: the acceptance criteria, the reward, the
+observation and action spaces, the hyperparameters, the training budget and seeds, the
+integrator (Amendment 1) and the registered evaluation protocol stay exactly as
+registered.
+
+**Implementation.** `rl/train_ppo.py eval --stochastic --sampling-seeds 5` runs only the
+diagnostic and writes `stochastic_eval.json` next to the registered outputs; it does not
+write or modify `eval.json` or the MP4. The registered path (`eval` without
+`--stochastic`) is unchanged and guarded by `rl/test_train_ppo.py`. `rl/colab_rl_gait.ipynb`
+runs both.

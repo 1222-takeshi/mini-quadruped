@@ -6,6 +6,8 @@ Registered setup: docs/RL_GAIT_PREREGISTRATION.md. From the repository root:
     rl/.venv/bin/python rl/train_ppo.py train --out runs/seed0 --seed 0
     rl/.venv/bin/python rl/train_ppo.py eval --checkpoint runs/seed0/final.zip \
         --out runs/seed0/eval
+    rl/.venv/bin/python rl/train_ppo.py eval --checkpoint runs/seed0/final.zip \
+        --out runs/seed0/eval --stochastic --sampling-seeds 5   # diagnostic only
 
 Video rendering needs an OpenGL backend; on a headless machine use MUJOCO_GL=egl.
 Results describe the simulation only, not real servos.
@@ -155,7 +157,71 @@ def acceptance(episodes):
     return c
 
 
+def evaluate_stochastic(args):
+    """Non-registered diagnostic (Amendment 2): sample actions from the policy.
+
+    Same episode setup as the registered evaluation (seeds seed0.., 500 steps, saved
+    normalisation); only the action choice differs. Repeated for several sampling
+    seeds. Writes OUT/stochastic_eval.json only; never touches eval.json or videos.
+    Does not count toward acceptance.
+    """
+    import torch
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
+
+    ckpt = Path(args.checkpoint)
+    model_path = ckpt if ckpt.suffix == ".zip" else ckpt.with_suffix(".zip")
+    norm_path = model_path.parent / (model_path.stem + "_vecnorm.pkl")
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    model = PPO.load(model_path, device="cpu")
+    norm = VecNormalize.load(str(norm_path), DummyVecEnv([QuadrupedEnv]))
+    norm.training = False
+
+    env = QuadrupedEnv(episode_steps=args.steps)
+    per_seed = []
+    for sample_seed in range(args.sampling_seeds):
+        torch.manual_seed(sample_seed)
+        eps = []
+        for k in range(args.episodes):
+            obs, info = env.reset(seed=args.seed0 + k)
+            x0 = info["x"]
+            n, fell = 0, False
+            while True:
+                action, _ = model.predict(norm.normalize_obs(obs[None, :]),
+                                          deterministic=False)
+                obs, r, term, trunc, info = env.step(action[0])
+                n += 1
+                fell = fell or bool(term)
+                if term or trunc:
+                    break
+            eps.append(dict(steps=n, fell=fell, forward_distance_m=info["x"] - x0,
+                            time_upright_s=n * CONTROL_DT if fell
+                            else args.steps * CONTROL_DT))
+        per_seed.append(dict(
+            sampling_seed=sample_seed, n_fell=sum(e["fell"] for e in eps),
+            mean_steps=float(np.mean([e["steps"] for e in eps])),
+            time_upright_s_mean=float(np.mean([e["time_upright_s"] for e in eps])),
+            forward_distance_m_mean=float(np.mean([e["forward_distance_m"] for e in eps]))))
+    env.close()
+
+    keys = ["n_fell", "mean_steps", "time_upright_s_mean", "forward_distance_m_mean"]
+    result = dict(
+        label="NON-REGISTERED DIAGNOSTIC (Amendment 2): stochastic sampling; does not "
+              "count toward acceptance",
+        checkpoint=str(model_path), episodes_per_sampling_seed=args.episodes,
+        episode_seeds=[args.seed0, args.seed0 + args.episodes - 1],
+        episode_steps=args.steps, sampling_seeds=list(range(args.sampling_seeds)),
+        mean_over_sampling_seeds={k: float(np.mean([s[k] for s in per_seed])) for k in keys},
+        per_sampling_seed=per_seed,
+        note="simulation only; says nothing about real servo gait quality")
+    (out / "stochastic_eval.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result, indent=2))
+
+
 def evaluate(args):
+    if args.stochastic:
+        return evaluate_stochastic(args)
     import imageio.v2 as imageio
     from stable_baselines3 import PPO
     from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
@@ -246,6 +312,10 @@ def main(argv=None):
     e.add_argument("--seed0", type=int, default=REGISTERED["eval_seed0"])
     e.add_argument("--steps", type=int, default=500)
     e.add_argument("--no-video", action="store_true")
+    e.add_argument("--stochastic", action="store_true",
+                   help="run only the non-registered stochastic-sampling diagnostic and "
+                        "write OUT/stochastic_eval.json (registered eval outputs untouched)")
+    e.add_argument("--sampling-seeds", type=int, default=5)
     args = p.parse_args(argv)
     train(args) if args.cmd == "train" else evaluate(args)
 
