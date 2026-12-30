@@ -155,7 +155,10 @@ class WorkflowStaticTest(unittest.TestCase):
         for line, words in commands:
             with self.subTest(line=line, command=shlex.join(words)):
                 program, *args = words
-                if re.fullmatch(r"python3(?:\.\d+)?", program):
+                if re.fullmatch(r"python3(?:\.\d+)?", program) and args[:3] == ["-m", "pip", "install"]:
+                    self.assertEqual(args[3:-1], ["-q", "-r"], "Expected pip install -q -r FILE")
+                    self.assertTrue(self.repository_path(args[-1]).is_file(), args[-1])
+                elif re.fullmatch(r"python3(?:\.\d+)?", program):
                     self.assertTrue(args and args[0].endswith(".py"), "Expected a script path")
                     self.assertTrue(self.repository_path(args[0]).is_file(), args[0])
                 elif program == "make":

@@ -7,6 +7,7 @@ the normal training path, after training has finished at the target.
 """
 
 from pathlib import Path
+import hashlib
 import json
 import os
 
@@ -15,7 +16,56 @@ RECORD = "complete.json"
 ELIGIBILITY_RECORD = "run_complete.json"  # final-checkpoint identity, scored by eval
 
 
-def seed_complete(seed_dir, total_timesteps=None):
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def identity_problems(model_path, seeds, n_envs, target):
+    """Reasons run_complete.json does not describe model_path as a finished run (empty = ok).
+
+    Single source of truth for eval's eligibility() and the notebook gate seed_complete().
+    seeds: iterable of accepted training seeds; n_envs/target: required values.
+    """
+    model_path = Path(model_path)
+    rec_path = model_path.parent / ELIGIBILITY_RECORD
+    if not rec_path.is_file():
+        return [f"no {ELIGIBILITY_RECORD} next to the checkpoint (no completed run)"]
+    try:
+        rec = json.loads(rec_path.read_text())
+    except (OSError, ValueError):
+        return [f"{ELIGIBILITY_RECORD} unreadable"]
+    if not isinstance(rec, dict):
+        return [f"{ELIGIBILITY_RECORD} unreadable"]
+    why = []
+    if model_path.name != "final.zip" or rec.get("final_checkpoint") != "final.zip":
+        why.append("checkpoint is not the run's final.zip")
+    if rec.get("seed") not in tuple(seeds):
+        why.append(f"seed {rec.get('seed')!r} is not a registered training seed")
+    if rec.get("n_envs") != n_envs:
+        why.append(f"n_envs {rec.get('n_envs')!r} != registered {n_envs}")
+    if rec.get("target_timesteps") != target:
+        why.append(f"target {rec.get('target_timesteps')!r} timesteps != registered {target}")
+    done = rec.get("timesteps_done")
+    if not (rec.get("target_reached") is True and isinstance(done, int) and done >= target):
+        why.append(f"training incomplete: {done!r} timesteps done")
+    try:
+        if sha256_file(model_path) != rec.get("final_sha256"):
+            why.append("checkpoint hash does not match the recorded final checkpoint")
+        norm = model_path.parent / (model_path.stem + "_vecnorm.pkl")
+        if sha256_file(norm) != rec.get("final_vecnorm_sha256"):
+            why.append("normalisation file hash does not match the recorded one")
+    except OSError as exc:
+        why.append(f"cannot hash checkpoint files: {exc}")
+    return why
+
+
+def seed_complete(seed_dir, total_timesteps, seed, n_envs):
+    """True only if the whole artifact set exists AND run_complete.json matches this run
+    (seed, n_envs, target, final.zip / vecnorm hashes), i.e. eval's eligibility() will pass."""
     d = Path(seed_dir)
     if not all((d / n).is_file() for n in FINAL_FILES + (RECORD, ELIGIBILITY_RECORD)):
         return False
@@ -24,9 +74,9 @@ def seed_complete(seed_dir, total_timesteps=None):
         done, target = int(rec["timesteps_done"]), int(rec["total_timesteps"])
     except (OSError, ValueError, KeyError, TypeError):
         return False
-    if done < target:
+    if done < target or target != int(total_timesteps):
         return False
-    return total_timesteps is None or target == int(total_timesteps)
+    return not identity_problems(d / "final.zip", (seed,), n_envs, int(total_timesteps))
 
 
 def clear_artifacts(seed_dir):
