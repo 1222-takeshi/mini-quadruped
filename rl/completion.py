@@ -216,8 +216,23 @@ def stage_artifacts(seed_dir):
     stage = d / ".staged_final"
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir()
-    for n in present:
-        os.replace(d / n, stage / n)
+    moved = []
+    try:
+        for n in present:
+            os.replace(d / n, stage / n)
+            moved.append(n)
+    except BaseException:
+        # The caller never receives the stage, so undo here: put back exactly what was moved
+        # and leave everything still in the publication directory untouched.
+        left = []
+        for n in moved:
+            try:
+                os.replace(stage / n, d / n)
+            except OSError:
+                left.append(n)
+        if not left:  # keep the staged copies if any could not be put back
+            shutil.rmtree(stage, ignore_errors=True)
+        raise
     return stage
 
 
@@ -226,10 +241,12 @@ def restore_artifacts(seed_dir, stage):
     if stage is None:
         return
     d = Path(seed_dir)
+    staged = {f.name: f for f in Path(stage).iterdir()}
     for n in (RECORD, ELIGIBILITY_RECORD) + FINAL_FILES:
-        (d / n).unlink(missing_ok=True)
-    for f in Path(stage).iterdir():
-        os.replace(f, d / f.name)
+        if n not in staged:  # only the failed run's partial files; staged names are replaced below
+            (d / n).unlink(missing_ok=True)
+    for name, f in staged.items():
+        os.replace(f, d / name)
     shutil.rmtree(stage, ignore_errors=True)
 
 

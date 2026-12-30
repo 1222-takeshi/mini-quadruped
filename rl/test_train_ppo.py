@@ -462,6 +462,62 @@ class DisconnectResumeTest(unittest.TestCase):
                 self.assertEqual((out / n).read_bytes(), before[n], n)
             self.assertFalse((out / ".staged_final").exists())
 
+    def test_rename_failure_mid_staging_keeps_completed_seed(self):
+        from unittest import mock
+        names = ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json")
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = ["train", "--out", str(out), "--n-envs", "1", "--checkpoint-freq", "256"]
+            tp.main(base + ["--total-timesteps", "512"])
+            before = {n: (out / n).read_bytes() for n in names}
+            real, calls = os.replace, []
+
+            def flaky(src, dst):
+                if ".staged_final" in str(dst):
+                    calls.append(dst)
+                    if len(calls) == 2:
+                        raise OSError("injected rename failure")
+                return real(src, dst)
+
+            with mock.patch.object(completion.os, "replace", flaky):
+                with self.assertRaises(OSError):
+                    tp.main(base + ["--total-timesteps", "768", "--resume"])
+            self.assertGreaterEqual(len(calls), 2)
+            for n in names:
+                self.assertEqual((out / n).read_bytes(), before[n], n)
+            self.assertTrue(seed_complete(out, 512, 0, 1))
+            self.assertFalse((out / ".staged_final").exists())
+
+    def test_restore_removes_partial_files_of_failed_run(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            (d / "complete.json").write_text("old")
+            (d / "final.zip").write_text("partial")
+            stage = d / ".staged_final"
+            stage.mkdir()
+            os.replace(d / "complete.json", stage / "complete.json")
+            completion.restore_artifacts(d, stage)
+            self.assertEqual((d / "complete.json").read_text(), "old")
+            self.assertFalse((d / "final.zip").exists())
+
+    def test_resume_restarts_when_verified_checkpoint_overshoots_target(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            # target 300, cadence 299: ckpt_299 is saved after the second 256-step rollout and
+            # holds 512 steps, over the target.
+            base = ["train", "--out", str(out), "--n-envs", "1", "--checkpoint-freq", "299",
+                    "--total-timesteps", "300"]
+            tp.main(base)
+            ck = out / "checkpoints"
+            self.assertEqual(self._pair_meta(ck, 299)["timesteps"], 512)
+            for n in ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json"):
+                (out / n).unlink()
+            for _ in range(2):  # successive reruns recover, not raise
+                tp.main(base + ["--resume"])
+                self.assertTrue(seed_complete(out, 300, 0, 1))
+                for n in ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json"):
+                    (out / n).unlink()
+
     def test_checkpoint_at_target_without_finals_completes(self):
         with tempfile.TemporaryDirectory() as t:
             out = Path(t) / "seed0"
