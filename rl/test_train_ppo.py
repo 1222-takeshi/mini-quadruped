@@ -147,6 +147,55 @@ class EvalGuardTest(unittest.TestCase):
         self.assertEqual(d["artifacts"]["checkpoint_sha256"],
                          hashlib.sha256(evaluated[0]).hexdigest())
 
+    def test_mid_load_swap_cannot_change_evaluated_pair(self):
+        from unittest import mock
+        reg = tp.REGISTERED
+        run = self.root / "loadswap" / "seed0"
+        shutil.copytree(self.root / "run", run)
+        paths = (run / "final.zip", run / "final_vecnorm.pkl")
+        evaluated = tuple(p.read_bytes() for p in paths)
+        other = (b"published-model", b"published-norm")
+        rec = tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
+                                  reg["total_timesteps"], 0.0, reg["total_timesteps"])
+        write_record(run, reg["total_timesteps"], reg["total_timesteps"], rec["pair_id"])
+        loaded = []
+
+        def swapping(real, index):
+            def load(path, *a, **kw):
+                # The files at the original path are swapped for the duration of the load and
+                # restored afterwards; record the bytes this load really reads.
+                for p, o in zip(paths, other):
+                    p.write_bytes(o)
+                try:
+                    loaded.append((index, Path(path).read_bytes()))
+                    return real(path, *a, **kw)
+                finally:
+                    for p, b in zip(paths, evaluated):
+                        p.write_bytes(b)
+            return load
+
+        from stable_baselines3 import PPO
+        from stable_baselines3.common.vec_env import VecNormalize
+        out = self.root / "loadswap_out"
+        with mock.patch.object(PPO, "load", staticmethod(swapping(PPO.load, 0))), \
+                mock.patch.object(VecNormalize, "load", staticmethod(swapping(VecNormalize.load, 1))):
+            tp.main(["eval", "--checkpoint", str(paths[0]), "--out", str(out),
+                     "--episodes", "1", "--steps", "5", "--no-video"])
+        d = json.loads((out / "eval.json").read_text())["summary"]
+        self.assertEqual(len(loaded), 2)
+        for index, data in loaded:  # what was loaded is exactly what was hashed
+            self.assertEqual(hashlib.sha256(data).hexdigest(),
+                             list(d["artifacts"].values())[index])
+            self.assertNotEqual(data, other[index])
+        self.assertEqual(d["artifacts"]["checkpoint_sha256"],
+                         hashlib.sha256(evaluated[0]).hexdigest())
+        self.assertEqual(d["artifacts"]["vecnorm_sha256"],
+                         hashlib.sha256(evaluated[1]).hexdigest())
+        # Never acceptance results for artifacts other than the ones loaded.
+        self.assertFalse(d["scoring_eligible"] and d["acceptance_if_registered"] is not None
+                         and d["artifacts"]["checkpoint_sha256"]
+                         == hashlib.sha256(other[0]).hexdigest())
+
     def test_stochastic_output(self):
         out = self.root / "s"
         tp.main(["eval", "--checkpoint", self.ckpt, "--out", str(out), "--stochastic",
