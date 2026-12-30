@@ -92,6 +92,13 @@ class QuadrupedEnv(gym.Env):
                 non_foot = True
         self._contacts, self._non_foot = feet, non_foot
 
+    def _state_finite(self):
+        """Simulator state the env reads or steps: positions, velocities, accelerations,
+        controls, actuator forces and the base rotation."""
+        d = self.data
+        return bool(all(np.isfinite(a).all() for a in
+                        (d.qpos, d.qvel, d.qacc, d.ctrl, d.actuator_force, d.xmat)))
+
     def _obs(self):
         rot = self._rot()
         d = self.data
@@ -136,8 +143,10 @@ class QuadrupedEnv(gym.Env):
         self.data.ctrl[:] = target
         x0 = float(self.data.qpos[0])
         saturated = False
+        state_finite = True
         for _ in range(self.n_substeps):
             mujoco.mj_step(self.model, self.data)
+            state_finite &= self._state_finite()
             saturated |= bool((np.abs(self.data.actuator_force)
                                >= self._force_cap - 1e-9).any())
         self._steps += 1
@@ -151,7 +160,7 @@ class QuadrupedEnv(gym.Env):
         fell = tilt > FALL_TILT_DEG or float(self.data.qpos[2]) < FALL_HEIGHT
         effort = float(np.mean((self.data.actuator_force / FORCE_CAP) ** 2))
         reward = (W_FORWARD * float(np.clip(vx, -VX_CLIP, VX_CLIP))
-                  + W_ALIVE
+                  + W_ALIVE * float(not fell)
                   + W_SUPPORT * float(self._contacts.sum() >= 2)
                   - W_DRAG * float(self._non_foot)
                   - W_LATERAL * abs(vy)
@@ -161,7 +170,8 @@ class QuadrupedEnv(gym.Env):
                   - W_FALL * float(fell))
         self._prev_action = action
         obs = self._obs()
-        finite = bool(np.isfinite(obs).all() and np.isfinite(reward))
+        finite = bool(state_finite and self._state_finite()
+                      and np.isfinite(obs).all() and np.isfinite(reward))
         if not finite:  # keep training alive; evaluator reports this
             obs, reward, fell = np.nan_to_num(obs), -W_FALL, True
         truncated = (not fell) and self._steps >= self.episode_steps

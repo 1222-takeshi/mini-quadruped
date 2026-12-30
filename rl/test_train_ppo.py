@@ -56,6 +56,47 @@ class EvalGuardTest(unittest.TestCase):
         self.assertFalse((b / "stochastic_eval.json").exists())
         self.assertEqual(sorted(p.name for p in b.iterdir()), ["eval.json"])
 
+    def test_smoke_run_not_eligible_and_not_scored(self):
+        out = self.registered("elig")
+        # registered protocol args are not used here (2 episodes), so also check directly
+        ok, why = tp.eligibility(self.ckpt)
+        self.assertFalse(ok)
+        self.assertTrue(any("incomplete" in w or "target" in w for w in why))
+        d = json.loads((out / "eval.json").read_text())["summary"]
+        self.assertFalse(d["scoring_eligible"])
+        self.assertIsNone(d["acceptance_if_registered"])
+        self.assertIn("NOT ELIGIBLE", d["acceptance_note"])
+        self.assertIn("forward_distance_m", d)   # descriptive metrics still reported
+
+    def test_registered_protocol_smoke_run_still_not_scored(self):
+        out = self.root / "reg"
+        tp.main(["eval", "--checkpoint", self.ckpt, "--out", str(out), "--no-video"])
+        d = json.loads((out / "eval.json").read_text())["summary"]
+        self.assertTrue(d["registered_protocol"])
+        self.assertFalse(d["scoring_eligible"])
+        self.assertIsNone(d["acceptance_if_registered"])
+
+    def test_eligibility_requires_record_and_matching_final(self):
+        import shutil
+        run = self.root / "fake"
+        shutil.copytree(self.root / "run", run)
+        final = run / "final.zip"
+        (run / tp.COMPLETION_FILE).unlink()
+        self.assertFalse(tp.eligibility(final)[0])           # no record
+        reg = tp.REGISTERED
+        tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
+                            reg["total_timesteps"], 0.0)
+        self.assertEqual(tp.eligibility(final), (True, []))  # complete record
+        self.assertFalse(tp.eligibility(run / "checkpoints" / "ckpt_256.zip")[0])
+        tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
+                            reg["total_timesteps"] - 1, 10.0)  # wall-clock stop
+        self.assertFalse(tp.eligibility(final)[0])
+        tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
+                            reg["total_timesteps"], 0.0)
+        with open(final, "ab") as f:                          # checkpoint altered
+            f.write(b"x")
+        self.assertFalse(tp.eligibility(final)[0])
+
     def test_stochastic_output(self):
         out = self.root / "s"
         tp.main(["eval", "--checkpoint", self.ckpt, "--out", str(out), "--stochastic",
