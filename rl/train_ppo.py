@@ -26,6 +26,7 @@ os.environ.setdefault("MUJOCO_GL", "egl")  # headless; must precede the mujoco i
 
 import numpy as np  # noqa: E402
 
+from rl.completion import clear_artifacts, seed_complete, write_record  # noqa: E402
 from rl.quadruped_env import CONTROL_DT, QuadrupedEnv  # noqa: E402
 
 # Registered hyperparameters (docs/RL_GAIT_PREREGISTRATION.md).
@@ -44,12 +45,14 @@ def make_env(seed):
     return thunk
 
 
-def latest_checkpoint(ckpt_dir):
-    """Newest ckpt_<timesteps>.zip that has its normalisation file, or None."""
+def latest_checkpoint(ckpt_dir, below=None):
+    """Newest ckpt_<timesteps>.zip that has its normalisation file, or None.
+
+    below: only consider checkpoints with fewer timesteps than this."""
     best = None
     for z in Path(ckpt_dir).glob("ckpt_*.zip"):
         n = z.stem.split("_")[1]
-        if n.isdigit() and z.with_name(z.stem + "_vecnorm.pkl").exists():
+        if n.isdigit() and (below is None or int(n) < below) and z.with_name(z.stem + "_vecnorm.pkl").exists():
             if best is None or int(n) > best[0]:
                 best = (int(n), z)
     return best[1] if best else None
@@ -72,7 +75,15 @@ def train(args):
                                    activation_fn=torch.nn.Tanh)
     resumed = None
     if args.resume:
-        resumed = latest_checkpoint(out / "checkpoints")
+        if seed_complete(out, args.total_timesteps):
+            print(f"{out} already complete (final artifacts and complete.json); nothing to do")
+            venv.close()
+            return
+        # A checkpoint pair is saved before that rollout's optimiser update, so one at or
+        # above the target is never used as the final model: resume from the newest one
+        # below the target and train to the target through the normal path.
+        resumed = latest_checkpoint(out / "checkpoints", below=args.total_timesteps)
+    clear_artifacts(out)  # drop any partial final set; republished below, record last
     if resumed is not None:
         # Continue from the newest checkpoint: weights, optimiser state, normalisation
         # statistics and timestep count. Env and RNG state are not restored.
@@ -87,6 +98,7 @@ def train(args):
     remaining = args.total_timesteps - done0
     if remaining <= 0:
         print(f"already at {done0} >= {args.total_timesteps} timesteps; nothing to train")
+        venv.close()
         return
 
     start = time.time()
@@ -137,6 +149,10 @@ def train(args):
              max_wall_seconds=args.max_wall_seconds,
              registered_total_timesteps=REGISTERED["total_timesteps"],
              ppo=dict(PPO_KWARGS, policy_kwargs="pi/vf [64,64] tanh")), indent=2) + "\n")
+    if model.num_timesteps >= args.total_timesteps:
+        write_record(out, model.num_timesteps, args.total_timesteps)  # last
+    else:
+        print("target budget not reached: no completion record written")
     print(f"saved {out / 'final.zip'} after {model.num_timesteps} timesteps")
     venv.close()
 
