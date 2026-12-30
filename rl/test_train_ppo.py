@@ -595,6 +595,27 @@ class DisconnectResumeTest(unittest.TestCase):
             self.assertFalse(stale.exists())
             self.assertTrue(seed_complete(out, 512, 0, 1))
 
+    def test_stale_stage_does_not_overwrite_valid_publication(self):
+        names = ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json")
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = ["train", "--out", str(out), "--n-envs", "1", "--checkpoint-freq", "256"]
+            tp.main(base + ["--total-timesteps", "512"])
+            before = {n: (out / n).read_bytes() for n in names}
+            # Stale stage from an earlier interrupted run holds an older record.
+            stale = out / ".staged_final"
+            stale.mkdir()
+            old = json.loads(before["complete.json"])
+            old["timesteps_done"] = 256
+            (stale / "complete.json").write_text(json.dumps(old))
+            stage = completion.stage_artifacts(out)
+            self.assertEqual((stale / "complete.json").read_bytes(), before["complete.json"])
+            completion.restore_artifacts(out, stage)
+            for n in names:
+                self.assertEqual((out / n).read_bytes(), before[n], n)
+            self.assertTrue(seed_complete(out, 512, 0, 1))
+            self.assertFalse(stale.exists())
+
     def test_resume_overshoot_plus_corrupt_older_pair_raises_recovery(self):
         with tempfile.TemporaryDirectory() as t:
             out = Path(t) / "seed0"
