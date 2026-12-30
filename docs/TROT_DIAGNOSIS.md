@@ -908,6 +908,63 @@ calculation alone. They probably follow from coupling through the base.
 timestep, which would confirm that the chatter is numerical. I also did not
 isolate the hips. The loaded-leg explanation for `foot_plane_fix` is inference.
 
+### Lag-model hold compared with the PD runs (analysis of assumed models)
+
+> **Scope.** Both columns are simulations with assumed actuator parameters. The
+> lag model's constants (10.47 rad/s request limit, 0.1 s time constant,
+> 0.1 N·m per rad/s velocity gain) are modelling choices, not servo
+> measurements. No new run was made. Every number below was counted from the
+> committed per-step series (`simulation/*/*.jsonl`), hold = steps 0–999, gait
+> start = step 1000. The per-step fields used are `actuator_saturated`,
+> `foot_contact` and `tilt_deg`; the lag run has all three, so the comparison
+> is like for like.
+
+| Run | Hold steps saturated | First saturated step | Hold steps with any foot down | Mean feet down per hold step | Tilt at step 1000 (deg) | Max tilt in hold (deg) |
+|---|---:|---:|---:|---:|---:|---:|
+| `foot_plane_fix` (PD) | 0 / 1000 | none | 1000 | 4.00 | 0.10 | 0.19 |
+| `spawn_height_fix` (PD) | 994 | 6 | 751 | 1.14 | 0.75 | 3.02 |
+| `gain_study` `kp` ×5 (PD) | 994 | 6 | 610 | 1.03 | 0.55 | 2.14 |
+| `gain_study` `kp` ×20 (PD) | 994 | 5 | 720 | 1.09 | 0.45 | 1.47 |
+| `gain_study` `kp` ×5, `kv` ×10 (PD) | 998 | 2 | 467 | 0.55 | 2.02 | 5.02 |
+| `lag_model` | 997 | 3 | 469 | 0.56 | 0.37 | 9.68 |
+
+All four feet were down on at most 14 hold steps in any saturated run and on
+none in the lag run. Gait-phase saturation is 16,000 / 16,000 in the lag run.
+
+**What the comparison shows.**
+
+- The lag run's hold looks like the saturated PD runs, not like
+  `foot_plane_fix`: 997 / 1000 saturated steps, first at step 3, and feet down
+  on fewer than half of the hold steps (469). The one run with no hold
+  saturation is the one whose four feet stayed on the floor throughout.
+- The rate limit did not remove hold saturation. The recorded series show
+  saturation in this run essentially as often as in the PD runs.
+- The lag run's base tilt during the hold is the largest of the table (max
+  9.68°), although the tilt at gait start (0.37°) is the lowest of the saturated runs. Tilt at step
+  1000 alone understates how disturbed the hold was.
+
+**What it does not show.**
+
+- **The premise needs correcting.** The lag model does not limit joint
+  velocity. `docs/ACTUATOR_MODEL.md` applies the 10.47 rad/s limit to the
+  velocity *request*; the applied torque is `K_v·(v_ref − qd)`, clipped at the
+  cap. The actual joint velocity is set by the dynamics and can exceed the
+  limit. This run does not record joint velocity, so it cannot show whether it
+  did.
+- **Which term saturates is not attributed for the lag run.** The series hold
+  only an any-actuator boolean. The velocity-term attribution above comes from
+  the PD replay, which was not repeated for the lag model. Saturation in the
+  lag run is not shown to be chatter, or to have the same cause as the PD
+  runs. Its velocity gain (0.1) is larger than the PD `kv` (0.03), which is the
+  parameter the PD saturation onset follows (first saturated step 2 with
+  `kv` ×10).
+- The foot-contact and tilt columns are outcomes of the whole coupled system;
+  they do not identify a cause. Fewer feet down is consistent with saturation
+  but the series cannot say which leads.
+- Needed to attribute the lag hold: per-joint velocity and applied torque per
+  step, or a hold-only replay of the lag model like `--probe`. Neither is
+  committed, and none was run here.
+
 ### What this does and does not show
 
 - It shows that, with these assumed gains and this integrator, hold saturation
