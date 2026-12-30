@@ -42,11 +42,16 @@ REGISTERED = dict(total_timesteps=3_000_000, n_envs=16, checkpoint_freq=100_000,
 REGISTERED_SEEDS = (0, 1, 2)
 
 
-def write_completion(out, seed, n_envs, target, done, max_wall_seconds):
-    """Record of a finished training run and the identity of its final checkpoint."""
+def write_completion(out, seed, n_envs, target, done, max_wall_seconds, optimised):
+    """Record of a finished training run and the identity of its final checkpoint.
+
+    done: env steps collected (includes a rollout discarded by a wall-clock stop).
+    optimised: timesteps covered by the last completed optimisation update; only this
+    counts toward target_reached, so a discarded rollout never completes a run."""
     out = Path(out)
     rec = dict(seed=seed, n_envs=n_envs, target_timesteps=target,
-               timesteps_done=done, target_reached=bool(done >= target),
+               timesteps_done=done, target_reached=bool(optimised >= target and done >= target),
+               timesteps_optimised=optimised,
                max_wall_seconds=max_wall_seconds,
                final_checkpoint="final.zip", final_sha256=sha256_file(out / "final.zip"),
                final_vecnorm="final_vecnorm.pkl",
@@ -130,6 +135,10 @@ def train(args):
     clear_artifacts(out)  # training will run: drop any partial final set; republished, record last
 
     start = time.time()
+    # Timesteps covered by the last completed optimisation update. A wall-clock stop
+    # abandons the rollout being collected before its update, so its steps never count.
+    optimised = [done0]
+    stopped = [False]
     next_ckpt = [(done0 // args.checkpoint_freq + 1) * args.checkpoint_freq]
 
     class Log(BaseCallback):
@@ -144,8 +153,12 @@ def train(args):
         def _on_step(self):
             if args.max_wall_seconds and time.time() - start > args.max_wall_seconds:
                 print("wall-clock limit reached; stopping", flush=True)
+                stopped[0] = True
                 return False
             return True
+
+        def _on_rollout_start(self):
+            optimised[0] = int(self.num_timesteps)  # the previous rollout's update finished
 
         def _on_rollout_end(self):
             rew = self.model.rollout_buffer.rewards
@@ -161,6 +174,8 @@ def train(args):
                 next_ckpt[0] += args.checkpoint_freq
 
         def _on_training_end(self):
+            if not stopped[0]:
+                optimised[0] = int(self.num_timesteps)  # last update ran to completion
             self.f.close()
 
     def save(name):
@@ -178,8 +193,8 @@ def train(args):
              registered_total_timesteps=REGISTERED["total_timesteps"],
              ppo=dict(PPO_KWARGS, policy_kwargs="pi/vf [64,64] tanh")), indent=2) + "\n")
     write_completion(out, args.seed, args.n_envs, args.total_timesteps,
-                     int(model.num_timesteps), args.max_wall_seconds)
-    if model.num_timesteps >= args.total_timesteps:
+                     int(model.num_timesteps), args.max_wall_seconds, optimised[0])
+    if optimised[0] >= args.total_timesteps:
         write_record(out, model.num_timesteps, args.total_timesteps)  # last
     else:
         print("target budget not reached: no completion record written")

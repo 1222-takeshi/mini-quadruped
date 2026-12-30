@@ -90,14 +90,17 @@ class EvalGuardTest(unittest.TestCase):
         self.assertFalse(tp.eligibility(final)[0])           # no record
         reg = tp.REGISTERED
         tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
-                            reg["total_timesteps"], 0.0)
+                            reg["total_timesteps"], 0.0,
+                            reg["total_timesteps"])
         self.assertEqual(tp.eligibility(final), (True, []))  # complete record
         self.assertFalse(tp.eligibility(run / "checkpoints" / "ckpt_256.zip")[0])
         tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
-                            reg["total_timesteps"] - 1, 10.0)  # wall-clock stop
+                            reg["total_timesteps"] - 1, 10.0,
+                            reg["total_timesteps"] - 1)  # wall-clock stop
         self.assertFalse(tp.eligibility(final)[0])
         tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
-                            reg["total_timesteps"], 0.0)
+                            reg["total_timesteps"], 0.0,
+                            reg["total_timesteps"])
         with open(final, "ab") as f:                          # checkpoint altered
             f.write(b"x")
         self.assertFalse(tp.eligibility(final)[0])
@@ -217,6 +220,30 @@ class DisconnectResumeTest(unittest.TestCase):
             tp.main(base + ["--total-timesteps", "512", "--resume"])
             self.assertEqual((out / "complete.json").stat().st_mtime_ns, stamp)
             self.assertEqual((out / "run_complete.json").stat().st_mtime_ns, ide)
+
+    def test_wall_clock_cutoff_discarded_rollout_not_eligible(self):
+        reg = tp.REGISTERED
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t)
+            (out / "final.zip").write_bytes(b"m")
+            (out / "final_vecnorm.pkl").write_bytes(b"n")
+            # Steps reached the target only through a rollout that was never optimised.
+            tp.write_completion(out, 0, reg["n_envs"], reg["total_timesteps"],
+                                reg["total_timesteps"], 10.0,
+                                reg["total_timesteps"] - reg["n_envs"] * 2048)
+            rec = json.loads((out / tp.COMPLETION_FILE).read_text())
+            self.assertFalse(rec["target_reached"])
+            self.assertFalse(tp.eligibility(out / "final.zip")[0])
+
+    def test_wall_clock_cutoff_run_writes_no_completion_record(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            tp.main(["train", "--out", str(out), "--n-envs", "1", "--total-timesteps", "4096",
+                     "--checkpoint-freq", "256", "--max-wall-seconds", "0.001"])
+            rec = json.loads((out / tp.COMPLETION_FILE).read_text())
+            self.assertFalse(rec["target_reached"])
+            self.assertLess(rec["timesteps_optimised"], 4096)
+            self.assertFalse((out / "complete.json").exists())
 
     def test_no_training_keeps_finals(self):
         with tempfile.TemporaryDirectory() as t:

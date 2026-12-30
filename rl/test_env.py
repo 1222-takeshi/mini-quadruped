@@ -123,6 +123,25 @@ class QuadrupedEnvTest(unittest.TestCase):
         self.assertTrue(term)
         self.assertTrue(np.isfinite(obs).all() and np.isfinite(r))
 
+    def test_internal_reset_does_not_mask_nonfinite_step(self):
+        self.env.reset(seed=5)
+        for _ in range(3):
+            self.env.step(np.zeros(8))
+        real = qe.mujoco.mj_step
+
+        def poisoned_step(model, data):
+            data.qvel[0] = np.nan      # MuJoCo resets this inside mj_step: state ends finite
+            real(model, data)
+        qe.mujoco.mj_step = poisoned_step
+        try:
+            obs, r, term, _, info = self.env.step(np.zeros(8))
+        finally:
+            qe.mujoco.mj_step = real
+        self.assertTrue(self.env._state_finite())   # the post-step state alone looks fine
+        self.assertFalse(info["finite"])
+        self.assertTrue(term)
+        self.assertTrue(np.isfinite(obs).all() and np.isfinite(r))
+
 
 if __name__ == "__main__":
     unittest.main()
