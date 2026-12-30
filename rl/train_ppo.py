@@ -15,11 +15,13 @@ Results describe the simulation only, not real servos.
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
 from pathlib import Path
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -400,15 +402,21 @@ def evaluate(args):
     norm_path = model_path.parent / (model_path.stem + "_vecnorm.pkl")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    # Hash the exact files evaluated; eval.json records them so a summary can be tied to them.
-    artifacts = dict(checkpoint_sha256=sha256_file(model_path),
-                     vecnorm_sha256=sha256_file(norm_path))
-    model = PPO.load(model_path, device="cpu")
-    norm = VecNormalize.load(str(norm_path), DummyVecEnv([QuadrupedEnv]))
+    # Read each artifact's bytes exactly once. The hashes are computed from, and the model and
+    # normaliser are loaded from, that one snapshot, so a swap of the files at the original
+    # paths during loading cannot make the evaluated pair differ from the hashed pair.
+    model_bytes = model_path.read_bytes()
+    norm_bytes = norm_path.read_bytes()
+    artifacts = dict(checkpoint_sha256=hashlib.sha256(model_bytes).hexdigest(),
+                     vecnorm_sha256=hashlib.sha256(norm_bytes).hexdigest())
+    with tempfile.TemporaryDirectory() as snap:
+        snap_model = Path(snap) / model_path.name
+        snap_norm = Path(snap) / norm_path.name
+        snap_model.write_bytes(model_bytes)
+        snap_norm.write_bytes(norm_bytes)
+        model = PPO.load(snap_model, device="cpu")
+        norm = VecNormalize.load(str(snap_norm), DummyVecEnv([QuadrupedEnv]))
     norm.training = False
-    if artifacts != dict(checkpoint_sha256=sha256_file(model_path),
-                         vecnorm_sha256=sha256_file(norm_path)):
-        raise RuntimeError("checkpoint or normaliser changed while being loaded for evaluation")
 
     registered = (args.episodes == REGISTERED["eval_episodes"]
                   and args.seed0 == REGISTERED["eval_seed0"] and args.steps == 500)
