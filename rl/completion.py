@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 
 FINAL_FILES = ("final.zip", "final_vecnorm.pkl")
 RECORD = "complete.json"
@@ -44,7 +45,12 @@ def _is_int(v):
 
 
 def _is_finite_number(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:  # a JSON integer too large for a float, e.g. 10**400
+        return False
 
 
 def pair_identity(zip_sha256, vecnorm_sha256, seed, n_envs):
@@ -141,8 +147,13 @@ def artifact_problems(seed_dir, seeds, n_envs, target):
     if not _is_int(rec.get("target_timesteps")) or rec["target_timesteps"] != target:
         why.append(f"target {rec.get('target_timesteps')!r} timesteps != registered {target}")
     done = rec.get("timesteps_done")
+    optimised = rec.get("timesteps_optimised")
     if not (rec.get("target_reached") is True and _is_int(done) and done >= target):
         why.append(f"training incomplete: {done!r} timesteps done")
+    if not (_is_int(optimised) and optimised >= target):
+        # Records without this field predate the optimised-step accounting and cannot show
+        # that the final update covered the target (e.g. a wall-clock cutoff).
+        why.append(f"training incomplete: {optimised!r} timesteps optimised, target {target}")
     if "max_wall_seconds" in rec and rec["max_wall_seconds"] is not None \
             and not _is_finite_number(rec["max_wall_seconds"]):
         why.append(f"max_wall_seconds {rec['max_wall_seconds']!r} is not a finite number")
@@ -164,6 +175,9 @@ def artifact_problems(seed_dir, seeds, n_envs, target):
             why.append(f"{RECORD} timesteps are not integers")
         elif ctotal != target or cdone < ctotal:
             why.append(f"{RECORD} says {cdone} of {ctotal} timesteps, registered target {target}")
+        elif cdone != done:
+            why.append(f"{RECORD} timesteps_done {cdone} disagrees with "
+                       f"{ELIGIBILITY_RECORD} timesteps_done {done!r}")
         if crec.get("pair_id") != rec.get("pair_id"):
             why.append(f"{RECORD} belongs to a different publication than {ELIGIBILITY_RECORD}")
     return why
@@ -189,6 +203,39 @@ def clear_artifacts(seed_dir):
     d = Path(seed_dir)
     for n in (RECORD, ELIGIBILITY_RECORD) + FINAL_FILES:
         (d / n).unlink(missing_ok=True)
+
+
+def stage_artifacts(seed_dir):
+    """Move any published final set aside (not deleted) so a failed run can restore it.
+
+    Returns the staging directory, or None if there was nothing to stage."""
+    d = Path(seed_dir)
+    present = [n for n in (RECORD, ELIGIBILITY_RECORD) + FINAL_FILES if (d / n).exists()]
+    if not present:
+        return None
+    stage = d / ".staged_final"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir()
+    for n in present:
+        os.replace(d / n, stage / n)
+    return stage
+
+
+def restore_artifacts(seed_dir, stage):
+    """Put a staged final set back, replacing any partial files the failed run left."""
+    if stage is None:
+        return
+    d = Path(seed_dir)
+    for n in (RECORD, ELIGIBILITY_RECORD) + FINAL_FILES:
+        (d / n).unlink(missing_ok=True)
+    for f in Path(stage).iterdir():
+        os.replace(f, d / f.name)
+    shutil.rmtree(stage, ignore_errors=True)
+
+
+def discard_staged(stage):
+    if stage is not None:
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def write_record(seed_dir, timesteps_done, total_timesteps, pair_id=None):

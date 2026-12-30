@@ -129,7 +129,7 @@ class SeedCompleteTest(unittest.TestCase):
             (d / n).write_bytes(b"x")
         if record:
             rec = dict(seed=0, n_envs=16, target_timesteps=512, timesteps_done=512,
-                       target_reached=True, final_checkpoint="final.zip",
+                       timesteps_optimised=512, target_reached=True, final_checkpoint="final.zip",
                        final_vecnorm="final_vecnorm.pkl")
             if (d / "final.zip").is_file() and (d / "final_vecnorm.pkl").is_file():
                 rec.update(final_sha256=sha256_file(d / "final.zip"),
@@ -168,11 +168,24 @@ class SeedCompleteTest(unittest.TestCase):
             (d / "complete.json").write_text("{not json")
             self.assertFalse(self.gate(d))
 
+    def test_legacy_record_without_optimised_count_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self.make(d)
+            self.assertTrue(self.gate(d))
+            rec = json.loads((d / ELIGIBILITY_RECORD).read_text())
+            del rec["timesteps_optimised"]   # older wall-clock-cutoff record format
+            (d / ELIGIBILITY_RECORD).write_text(json.dumps(rec))
+            self.assertFalse(self.gate(d))
+            self.assertTrue(identity_problems(d / "final.zip", (0,), 16, 512))
+
     def test_gate_rejects_mismatched_identity_record(self):
         # Each real run_complete.json below disagrees with the run the notebook asks for.
         cases = [dict(seed=1), dict(n_envs=8), dict(target_timesteps=256),
                  dict(final_sha256="0" * 64), dict(final_vecnorm_sha256="0" * 64),
-                 dict(target_reached=False), dict(timesteps_done=100)]
+                 dict(target_reached=False), dict(timesteps_done=100),
+                 dict(timesteps_optimised=256), dict(timesteps_optimised=None),
+                 dict(timesteps_optimised=True), dict(timesteps_optimised=512.0)]
         for bad in cases:
             with tempfile.TemporaryDirectory() as t:
                 d = Path(t)
@@ -350,6 +363,29 @@ class SeedCompleteTest(unittest.TestCase):
             (d / "complete.json").write_text('{"timesteps_done": 512.0, "total_timesteps": 512}')
             self.assertFalse(self.gate(d))
 
+    def test_huge_integer_fields_rejected_without_raising(self):
+        for key in ("max_wall_seconds", "timesteps_done", "n_envs", "seed"):
+            with tempfile.TemporaryDirectory() as t:
+                d = Path(t)
+                self.make(d, **{key: 10 ** 400})
+                self.assertFalse(self.gate(d), key)
+                self.assertTrue(identity_problems(d / "final.zip", (0,), 16, 512), key)
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self.make(d)
+            (d / "complete.json").write_text(
+                '{"timesteps_done": %d, "total_timesteps": 512}' % 10 ** 400)
+            self.assertFalse(self.gate(d))
+
+    def test_records_must_agree_on_timesteps_done(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self.make(d, record=(1024, 512))  # both meet the target but disagree (512 vs 1024)
+            self.assertFalse(self.gate(d))
+            self.assertTrue(identity_problems(d / "final.zip", (0,), 16, 512))
+            self.make(d)
+            self.assertTrue(self.gate(d))
+
     def test_env_tests_fail_not_skip_when_deps_required(self):
         import subprocess
         code = ("import sys, runpy; sys.modules['numpy'] = None; "
@@ -403,6 +439,28 @@ class DisconnectResumeTest(unittest.TestCase):
             for n in names:
                 self.assertEqual((out / n).read_bytes(), before[n], n)
 
+
+    def test_setup_failure_after_startup_keeps_completed_seed(self):
+        from unittest import mock
+        from stable_baselines3 import PPO
+        names = ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json")
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = ["train", "--out", str(out), "--n-envs", "1", "--checkpoint-freq", "256"]
+            tp.main(base + ["--total-timesteps", "512"])
+            before = {n: (out / n).read_bytes() for n in names}
+            with mock.patch.object(PPO, "_setup_learn", side_effect=RuntimeError("setup")):
+                with self.assertRaises(RuntimeError):
+                    tp.main(base + ["--total-timesteps", "768", "--resume"])
+            for n in names:
+                self.assertEqual((out / n).read_bytes(), before[n], n)
+            # a failure after training started (while republishing) also restores the set
+            with mock.patch.object(tp, "write_completion", side_effect=RuntimeError("late")):
+                with self.assertRaises(RuntimeError):
+                    tp.main(base + ["--total-timesteps", "768", "--resume"])
+            for n in names:
+                self.assertEqual((out / n).read_bytes(), before[n], n)
+            self.assertFalse((out / ".staged_final").exists())
 
     def test_checkpoint_at_target_without_finals_completes(self):
         with tempfile.TemporaryDirectory() as t:
