@@ -28,8 +28,8 @@ os.environ.setdefault("MUJOCO_GL", "egl")  # headless; must precede the mujoco i
 import numpy as np  # noqa: E402
 
 from rl.completion import (ELIGIBILITY_RECORD as COMPLETION_FILE, clear_artifacts,
-                           identity_problems, seed_complete, sha256_file,
-                           write_record)  # noqa: E402
+                           identity_problems, pair_identity, read_pair_meta, seed_complete,
+                           sha256_file, write_pair_meta, write_record)  # noqa: E402
 from rl.quadruped_env import CONTROL_DT, QuadrupedEnv  # noqa: E402
 
 # Registered hyperparameters (docs/RL_GAIT_PREREGISTRATION.md).
@@ -50,14 +50,17 @@ def write_completion(out, seed, n_envs, target, done, max_wall_seconds, optimise
     optimised: timesteps covered by the last completed optimisation update; only this
     counts toward target_reached, so a discarded rollout never completes a run."""
     out = Path(out)
+    zsha, nsha = sha256_file(out / "final.zip"), sha256_file(out / "final_vecnorm.pkl")
     rec = dict(seed=seed, n_envs=n_envs, target_timesteps=target,
+               pair_id=pair_identity(zsha, nsha, seed, n_envs),
                timesteps_done=done, target_reached=bool(optimised >= target and done >= target),
                timesteps_optimised=optimised,
                max_wall_seconds=max_wall_seconds,
-               final_checkpoint="final.zip", final_sha256=sha256_file(out / "final.zip"),
+               final_checkpoint="final.zip", final_sha256=zsha,
                final_vecnorm="final_vecnorm.pkl",
-               final_vecnorm_sha256=sha256_file(out / "final_vecnorm.pkl"))
+               final_vecnorm_sha256=nsha)
     (out / COMPLETION_FILE).write_text(json.dumps(rec, indent=2) + "\n")
+    return rec
 
 
 def eligibility(model_path):
@@ -132,8 +135,23 @@ def train(args):
         # below the target and train to the target through the normal path.
         candidates = checkpoint_candidates(out / "checkpoints", below=args.total_timesteps)
         skipped = []
+        rollout = args.n_envs * PPO_KWARGS["n_steps"]
         for cand in candidates:
             norm_file = cand.with_name(cand.stem + "_vecnorm.pkl")
+            name_steps = int(cand.stem.split("_")[1])
+            meta, why = read_pair_meta(cand, norm_file)
+            if meta is None:  # unpublished, mixed or altered pair: never trust its parts
+                skipped.append(f"{cand.name}: " + "; ".join(why))
+                print(f"WARNING: unusable checkpoint pair {cand.name} ({why[0]}); "
+                      "trying an older one", flush=True)
+                continue
+            if meta["seed"] != args.seed or meta["n_envs"] != args.n_envs:
+                venv.close()
+                raise ResumeError(
+                    f"run configuration mismatch (seed provenance): {cand} was published by seed {meta['seed']}, "
+                    f"n_envs {meta['n_envs']} but this run is seed {args.seed}, n_envs "
+                    f"{args.n_envs}. Resume with the original --seed/--n-envs, or point --out "
+                    f"at a different directory.")
             try:
                 # Weights, optimiser state, normalisation statistics and timestep count.
                 # Env and RNG state are not restored.
@@ -151,15 +169,27 @@ def train(args):
                     f"but --seed {args.seed} was requested. Refusing to resume or publish finals "
                     f"for seed {args.seed} from another seed's weights. Use the matching --seed, "
                     f"or point --out at a different directory.")
+            got = int(cand_model.num_timesteps)
+            # The collected step count must agree with the filename cadence (the pair is saved
+            # at the end of the first rollout reaching the cadence step), with the publication
+            # record, and still leave something to train.
+            span = max(meta["checkpoint_freq"], rollout)
+            if not (got == meta["timesteps"] and name_steps <= got < name_steps + span
+                    and got % rollout == 0 and got < args.total_timesteps):
+                skipped.append(f"{cand.name}: loaded {got} timesteps, record says "
+                               f"{meta['timesteps']}, target {args.total_timesteps}")
+                print(f"WARNING: checkpoint {cand.name} holds {got} timesteps, inconsistent "
+                      "with its name or the target; trying an older one", flush=True)
+                continue
             venv, model, resumed = cand_venv, cand_model, cand
             venv.training = True
             break
         if resumed is None and candidates:
             venv.close()
             raise ResumeError(
-                f"no loadable checkpoint/normalizer pair in {out / 'checkpoints'}; tried:\n  "
+                f"no usable checkpoint/normalizer pair in {out / 'checkpoints'}; tried:\n  "
                 + "\n  ".join(skipped)
-                + f"\nRecovery: delete the corrupt files listed above (or the whole "
+                + f"\nRecovery: delete the files listed above (or the whole "
                   f"{out / 'checkpoints'} directory to restart seed {args.seed} from scratch) "
                   "and rerun with --resume.")
     if resumed is not None:
@@ -168,6 +198,10 @@ def train(args):
         model = PPO("MlpPolicy", venv, seed=args.seed, device="cpu", verbose=0, **kwargs)
     done0 = int(model.num_timesteps)
     remaining = args.total_timesteps - done0
+    if remaining <= 0 and resumed is not None:
+        venv.close()
+        raise ResumeError(f"{resumed} holds {done0} >= {args.total_timesteps} timesteps; "
+                          "refusing to exit without publishing finals")
     if remaining <= 0:
         print(f"already at {done0} >= {args.total_timesteps} timesteps; nothing to train")
         venv.close()
@@ -220,6 +254,10 @@ def train(args):
     def save(name):
         model.save(out / "checkpoints" / name)
         venv.save(str(out / "checkpoints" / f"{name}_vecnorm.pkl"))
+        # Last: binds this zip, this normaliser and the run configuration to one publication.
+        write_pair_meta(out / "checkpoints" / f"{name}.zip",
+                        out / "checkpoints" / f"{name}_vecnorm.pkl", args.seed, args.n_envs,
+                        model.num_timesteps, args.checkpoint_freq)
 
     callback = Log()  # logger initialised: nothing below can fail before training starts
     clear_artifacts(out)  # training will run: drop any partial final set; republished, record last
@@ -233,10 +271,10 @@ def train(args):
              max_wall_seconds=args.max_wall_seconds,
              registered_total_timesteps=REGISTERED["total_timesteps"],
              ppo=dict(PPO_KWARGS, policy_kwargs="pi/vf [64,64] tanh")), indent=2) + "\n")
-    write_completion(out, args.seed, args.n_envs, args.total_timesteps,
+    rec = write_completion(out, args.seed, args.n_envs, args.total_timesteps,
                      int(model.num_timesteps), args.max_wall_seconds, optimised[0])
     if optimised[0] >= args.total_timesteps:
-        write_record(out, model.num_timesteps, args.total_timesteps)  # last
+        write_record(out, model.num_timesteps, args.total_timesteps, rec["pair_id"])  # last
     else:
         print("target budget not reached: no completion record written")
     print(f"saved {out / 'final.zip'} after {model.num_timesteps} timesteps")
@@ -333,9 +371,15 @@ def evaluate(args):
     norm_path = model_path.parent / (model_path.stem + "_vecnorm.pkl")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    # Hash the exact files evaluated; eval.json records them so a summary can be tied to them.
+    artifacts = dict(checkpoint_sha256=sha256_file(model_path),
+                     vecnorm_sha256=sha256_file(norm_path))
     model = PPO.load(model_path, device="cpu")
     norm = VecNormalize.load(str(norm_path), DummyVecEnv([QuadrupedEnv]))
     norm.training = False
+    if artifacts != dict(checkpoint_sha256=sha256_file(model_path),
+                         vecnorm_sha256=sha256_file(norm_path)):
+        raise RuntimeError("checkpoint or normaliser changed while being loaded for evaluation")
 
     registered = (args.episodes == REGISTERED["eval_episodes"]
                   and args.seed0 == REGISTERED["eval_seed0"] and args.steps == 500)
@@ -375,7 +419,8 @@ def evaluate(args):
     dist = [e["forward_distance_m"] for e in episodes]
     up = [e["time_upright_s"] for e in episodes]
     summary = dict(
-        checkpoint=str(model_path), registered_protocol=registered, episodes=len(episodes),
+        checkpoint=str(model_path), normalizer=str(norm_path), artifacts=artifacts,
+        registered_protocol=registered, episodes=len(episodes),
         seeds=[args.seed0, args.seed0 + args.episodes - 1], episode_steps=args.steps,
         n_fell=sum(e["fell"] for e in episodes),
         forward_distance_m=dict(mean=float(np.mean(dist)), min=float(np.min(dist)),

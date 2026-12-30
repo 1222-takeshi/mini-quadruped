@@ -18,7 +18,9 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from rl.completion import ELIGIBILITY_RECORD, artifact_problems, identity_problems, seed_complete, sha256_file, write_record
+from rl import completion
+from rl.completion import (ELIGIBILITY_RECORD, artifact_problems, eval_problems, identity_problems,
+                           pair_identity, seed_complete, sha256_file, write_record)
 
 try:
     from rl import train_ppo as tp
@@ -91,10 +93,9 @@ class EvalGuardTest(unittest.TestCase):
         (run / tp.COMPLETION_FILE).unlink()
         self.assertFalse(tp.eligibility(final)[0])           # no record
         reg = tp.REGISTERED
-        write_record(run, reg["total_timesteps"], reg["total_timesteps"])
-        tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
-                            reg["total_timesteps"], 0.0,
-                            reg["total_timesteps"])
+        rec = tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
+                                  reg["total_timesteps"], 0.0, reg["total_timesteps"])
+        write_record(run, reg["total_timesteps"], reg["total_timesteps"], rec["pair_id"])
         self.assertEqual(tp.eligibility(final), (True, []))  # complete record
         self.assertFalse(tp.eligibility(run / "checkpoints" / "ckpt_256.zip")[0])
         tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
@@ -133,9 +134,11 @@ class SeedCompleteTest(unittest.TestCase):
             if (d / "final.zip").is_file() and (d / "final_vecnorm.pkl").is_file():
                 rec.update(final_sha256=sha256_file(d / "final.zip"),
                            final_vecnorm_sha256=sha256_file(d / "final_vecnorm.pkl"))
+                rec["pair_id"] = pair_identity(rec["final_sha256"], rec["final_vecnorm_sha256"],
+                                               rec["seed"], rec["n_envs"])
             rec.update(ident)
             (d / ELIGIBILITY_RECORD).write_text(json.dumps(rec))
-            write_record(d, *record)
+            write_record(d, *record, pair_id=rec.get("pair_id"))
 
     def gate(self, d, total=512, seed=0, n_envs=16):
         return seed_complete(d, total, seed, n_envs)
@@ -148,7 +151,7 @@ class SeedCompleteTest(unittest.TestCase):
             self.assertFalse(self.gate(d))
             self.make(d, record=None)
             self.assertFalse(self.gate(d))
-            write_record(d, 512, 512)
+            write_record(d, 512, 512, "x")
             self.assertFalse(self.gate(d))  # no run_complete.json: not eligible
             self.make(d)
             self.assertTrue(self.gate(d))
@@ -197,12 +200,112 @@ class SeedCompleteTest(unittest.TestCase):
             self.assertTrue(identity_problems(d / "final.zip", (0,), 16, 512))
             self.assertEqual(identity_problems(d / "final.zip", (0,), 16, 512),
                              artifact_problems(d, (0,), 16, 512))
-            write_record(d, 512, 512)
+            write_record(d, 512, 512, json.loads((d / ELIGIBILITY_RECORD).read_text())["pair_id"])
             d1 = Path(t) / "seed1"
             shutil.copytree(d, d1)
             self.assertFalse(self.gate(d1, seed=1))
             self.assertTrue(identity_problems(d1 / "final.zip", (1,), 16, 512))
             self.assertTrue(self.gate(d1, seed=0))  # same bytes are fine for the seed they name
+
+    def test_pair_binding_in_gates(self):
+        cases = [dict(pair_id=None), dict(pair_id="0" * 64)]
+        for bad in cases:
+            with tempfile.TemporaryDirectory() as t:
+                d = Path(t)
+                self.make(d, **bad)
+                self.assertFalse(self.gate(d), bad)
+                self.assertTrue(identity_problems(d / "final.zip", (0,), 16, 512), bad)
+        with tempfile.TemporaryDirectory() as t:  # complete.json from another publication
+            d = Path(t)
+            self.make(d)
+            write_record(d, 512, 512, "1" * 64)
+            self.assertFalse(self.gate(d))
+        with tempfile.TemporaryDirectory() as t:  # seed/n_envs edited without recomputing the id
+            d = Path(t)
+            self.make(d)
+            rec = json.loads((d / ELIGIBILITY_RECORD).read_text())
+            rec["seed"] = 1
+            (d / ELIGIBILITY_RECORD).write_text(json.dumps(rec))
+            self.assertFalse(seed_complete(d, 512, 1, 16))
+
+    def good_eval(self, d, **summary):
+        s = dict(checkpoint=str(d / "final.zip"), registered_protocol=True, episodes=20,
+                 seeds=[1000, 1019], episode_steps=500, n_fell=0, scoring_eligible=True,
+                 artifacts=dict(checkpoint_sha256=sha256_file(d / "final.zip"),
+                                vecnorm_sha256=sha256_file(d / "final_vecnorm.pkl")),
+                 acceptance_if_registered={"1_finite": True, "2_upright": True,
+                                           "3_forward": True, "4_heading": True, "pass": True})
+        s.update(summary)
+        (d / "eval.json").write_text(json.dumps(dict(summary=s, episodes=[])))
+        return d / "eval.json"
+
+    def test_eval_summary_requires_current_artifact_identities(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self.make(d)
+            ev = self.good_eval(d)
+            self.assertEqual(eval_problems(d, ev), (True, []))
+            # finals replaced, old eval.json restored (fresh mtime would fool a timestamp check)
+            (d / "final_vecnorm.pkl").write_bytes(b"other normaliser")
+            self.assertFalse(eval_problems(d, ev)[0])
+            self.assertTrue(eval_problems(d, ev)[1])
+            self.make(d)
+            (d / "final.zip").write_bytes(b"other zip")
+            self.assertTrue(eval_problems(d, ev)[1])
+            self.make(d)
+            summary = json.loads(ev.read_text())["summary"]
+            summary.pop("artifacts")  # legacy eval.json
+            ev.write_text(json.dumps(dict(summary=summary)))
+            self.assertTrue(eval_problems(d, ev)[1])
+
+    def test_eval_summary_strict_types(self):
+        crit = {"1_finite": True, "2_upright": True, "3_forward": True, "4_heading": True}
+        cases = [dict(acceptance_if_registered=dict(crit, **{"pass": "false"})),
+                 dict(acceptance_if_registered=dict(crit, **{"pass": 1})),
+                 dict(acceptance_if_registered=dict(crit, **{"pass": True, "2_upright": False})),
+                 dict(acceptance_if_registered=dict(crit)),
+                 dict(acceptance_if_registered=[True]), dict(acceptance_if_registered="pass"),
+                 dict(acceptance_if_registered=None),
+                 dict(scoring_eligible="true"), dict(registered_protocol=1),
+                 dict(episodes=20.0), dict(episodes="20"), dict(episode_steps=100),
+                 dict(seeds=[1000, 1018]), dict(seeds="x"), dict(seeds=None),
+                 dict(n_fell="0"), dict(n_fell=None), dict(artifacts="abc"),
+                 dict(artifacts=dict(checkpoint_sha256=1, vecnorm_sha256=2)),
+                 dict(checkpoint=None), dict(checkpoint=["a"]),
+                 dict(checkpoint="/elsewhere/final.zip")]
+        for bad in cases:
+            with tempfile.TemporaryDirectory() as t:
+                d = Path(t)
+                self.make(d)
+                ev = self.good_eval(d, **bad)
+                ok, why = eval_problems(d, ev)  # must not raise
+                self.assertFalse(ok, bad)
+                self.assertTrue(why, bad)
+        for text in ("[]", '{"summary": 3}', '{"summary": null}', "{bad", '{"summary": {}}'):
+            with tempfile.TemporaryDirectory() as t:
+                d = Path(t)
+                self.make(d)
+                (d / "eval.json").write_text(text)
+                self.assertEqual(eval_problems(d, d / "eval.json")[0], False, text)
+        with tempfile.TemporaryDirectory() as t:  # a failing seed is a clean "not passed"
+            d = Path(t)
+            self.make(d)
+            crit = {"1_finite": True, "2_upright": False, "3_forward": True, "4_heading": True}
+            ev = self.good_eval(d, acceptance_if_registered=dict(crit, **{"pass": False}))
+            self.assertEqual(eval_problems(d, ev), (False, []))
+
+    def test_notebook_summary_uses_identity_check(self):
+        nb = json.loads((Path(__file__).parent / "colab_rl_gait.ipynb").read_text())
+        src = "".join(nb["cells"][7]["source"])
+        self.assertIn("eval_problems(", src)
+        self.assertNotIn("getmtime", src)
+        self.assertIn("passed += ok is True", src)
+
+    def test_registered_eval_protocol_constants_agree(self):
+        if tp is not None:
+            r = tp.REGISTERED
+            self.assertEqual((completion.EVAL_EPISODES, completion.EVAL_SEED0),
+                             (r["eval_episodes"], r["eval_seed0"]))
 
     def test_strict_record_types(self):
         cases = [dict(seed=False), dict(seed=0.0), dict(seed="0"), dict(seed=True),
@@ -378,7 +481,7 @@ class DisconnectResumeTest(unittest.TestCase):
             out = Path(t) / "seed0"
             base = self._train_smoke(out, seed=0)
             args = base[:-1] + ["1", "--resume"]  # same dir, requested seed 1
-            with self.assertRaisesRegex(tp.ResumeError, "seed provenance mismatch"):
+            with self.assertRaisesRegex(tp.ResumeError, "seed provenance"):
                 tp.main(args)
             self.assertFalse((out / "final.zip").exists())
             self.assertFalse((out / "complete.json").exists())
@@ -392,8 +495,7 @@ class DisconnectResumeTest(unittest.TestCase):
             self.assertTrue((ck / "ckpt_256_vecnorm.pkl").exists())
             # Newest usable pair below the target is ckpt_256; truncate its normalizer and
             # add an older good pair so there is something to fall back to.
-            import shutil
-            for suffix in (".zip", "_vecnorm.pkl"):
+            for suffix in (".zip", "_vecnorm.pkl", "_pair.json"):
                 shutil.copy(ck / f"ckpt_256{suffix}", ck / f"ckpt_128{suffix}")
             norm = ck / "ckpt_256_vecnorm.pkl"
             norm.write_bytes(norm.read_bytes()[:20])
@@ -409,6 +511,105 @@ class DisconnectResumeTest(unittest.TestCase):
             with self.assertRaisesRegex(tp.ResumeError, "Recovery:"):
                 tp.main(base + ["--resume"])
             self.assertFalse((out / "final.zip").exists())
+
+    def _pair_meta(self, ck, n):
+        return json.loads((ck / f"ckpt_{n}_pair.json").read_text())
+
+    def test_checkpoints_publish_pair_identity(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            self._train_smoke(out)
+            m = self._pair_meta(out / "checkpoints", 256)
+            self.assertEqual((m["seed"], m["n_envs"], m["timesteps"]), (0, 1, 256))
+            rec = json.loads((out / "checkpoints" / "ckpt_256_pair.json").read_text())
+            self.assertEqual(rec["pair_id"], pair_identity(
+                sha256_file(out / "checkpoints" / "ckpt_256.zip"),
+                sha256_file(out / "checkpoints" / "ckpt_256_vecnorm.pkl"), 0, 1))
+
+    def test_resume_rejects_normalizer_from_another_seed(self):
+        with tempfile.TemporaryDirectory() as t:
+            a, b = Path(t) / "seed0", Path(t) / "seed1"
+            base = self._train_smoke(a, seed=0)
+            self._train_smoke(b, seed=1)
+            ck = a / "checkpoints"
+            shutil.copy(b / "checkpoints" / "ckpt_256_vecnorm.pkl", ck / "ckpt_256_vecnorm.pkl")
+            with self.assertRaisesRegex(tp.ResumeError, "Recovery:"):
+                tp.main(base + ["--resume"])
+            self.assertFalse((a / "final.zip").exists())
+
+    def test_resume_falls_back_past_mixed_pair(self):
+        with tempfile.TemporaryDirectory() as t:
+            a, b = Path(t) / "seed0", Path(t) / "seed1"
+            base = self._train_smoke(a, seed=0)
+            self._train_smoke(b, seed=1)
+            ck = a / "checkpoints"
+            for suffix in (".zip", "_vecnorm.pkl", "_pair.json"):
+                shutil.copy(ck / f"ckpt_256{suffix}", ck / f"ckpt_128{suffix}")
+            shutil.copy(b / "checkpoints" / "ckpt_256_vecnorm.pkl", ck / "ckpt_256_vecnorm.pkl")
+            # ckpt_128 is a verified copy of the 256-step pair, within the name cadence span
+            self.assertEqual(self._pair_meta(ck, 128)["timesteps"], 256)
+            tp.main(base + ["--resume"])  # ckpt_256's normaliser is foreign: fall back to 128
+            self.assertTrue(seed_complete(a, 512, 0, 1))
+
+    def test_resume_rejects_different_n_envs(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = self._train_smoke(out)
+            args = [x if x != "1" else "2" for x in base]
+            self.assertIn("2", args)
+            with self.assertRaisesRegex(tp.ResumeError, "configuration mismatch"):
+                tp.main(args + ["--resume"])
+            self.assertFalse((out / "final.zip").exists())
+
+    def test_resume_requires_pair_record(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = self._train_smoke(out)
+            (out / "checkpoints" / "ckpt_256_pair.json").unlink()
+            with self.assertRaisesRegex(tp.ResumeError, "Recovery:"):
+                tp.main(base + ["--resume"])
+
+    def test_resume_skips_checkpoint_whose_step_count_disagrees_with_name(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = self._train_smoke(out)
+            ck = out / "checkpoints"
+            # A loadable, correctly published pair named ckpt_384 that holds 512 steps (the
+            # target): resume used to pick it and exit without publishing finals.
+            tp.main(["train", "--out", str(out / "x"), "--n-envs", "1", "--checkpoint-freq", "256",
+                     "--total-timesteps", "512"])
+            shutil.copy(out / "x" / "final.zip", ck / "ckpt_384.zip")
+            shutil.copy(out / "x" / "final_vecnorm.pkl", ck / "ckpt_384_vecnorm.pkl")
+            completion.write_pair_meta(ck / "ckpt_384.zip", ck / "ckpt_384_vecnorm.pkl", 0, 1, 512, 256)
+            tp.main(base + ["--resume"])  # falls back to ckpt_256 and publishes finals
+            self.assertTrue(seed_complete(out, 512, 0, 1))
+
+    def test_resume_with_only_inconsistent_checkpoints_fails_clearly_or_restarts(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = self._train_smoke(out)
+            ck = out / "checkpoints"
+            meta = self._pair_meta(ck, 256)
+            meta["timesteps"] = 999  # record disagrees with the loaded count
+            meta["pair_id"] = pair_identity(meta["zip_sha256"], meta["vecnorm_sha256"], 0, 1)
+            (ck / "ckpt_256_pair.json").write_text(json.dumps(meta))
+            with self.assertRaisesRegex(tp.ResumeError, "Recovery:"):
+                tp.main(base + ["--resume"])
+            shutil.rmtree(ck)  # the documented recovery: restart from scratch
+            tp.main(base + ["--resume"])
+            self.assertTrue(seed_complete(out, 512, 0, 1))
+
+    def test_eval_records_artifact_identities(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            self._train_smoke(out)
+            tp.main(["train", "--out", str(out), "--n-envs", "1", "--checkpoint-freq", "256",
+                     "--total-timesteps", "512", "--resume"])
+            tp.main(["eval", "--checkpoint", str(out / "final.zip"), "--out", str(out / "e"),
+                     "--no-video", "--episodes", "2", "--steps", "40"])
+            art = json.loads((out / "e" / "eval.json").read_text())["summary"]["artifacts"]
+            self.assertEqual(art, dict(checkpoint_sha256=sha256_file(out / "final.zip"),
+                                       vecnorm_sha256=sha256_file(out / "final_vecnorm.pkl")))
 
     def test_latest_checkpoint_below(self):
         with tempfile.TemporaryDirectory() as t:
