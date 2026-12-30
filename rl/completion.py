@@ -9,6 +9,7 @@ the normal training path, after training has finished at the target.
 from pathlib import Path
 import hashlib
 import json
+import math
 import os
 
 FINAL_FILES = ("final.zip", "final_vecnorm.pkl")
@@ -24,59 +25,94 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def identity_problems(model_path, seeds, n_envs, target):
-    """Reasons run_complete.json does not describe model_path as a finished run (empty = ok).
+def _reject_constant(name):
+    raise ValueError(f"non-finite JSON constant {name}")
 
-    Single source of truth for eval's eligibility() and the notebook gate seed_complete().
+
+def _load_json(path):
+    """Parsed JSON object, or None. NaN/Infinity constants are rejected; overflowing literals
+    (1e999) parse to inf and are caught by the strict type checks below."""
+    try:
+        rec = json.loads(Path(path).read_text(), parse_constant=_reject_constant)
+    except (OSError, ValueError, RecursionError):
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _is_finite_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def artifact_problems(seed_dir, seeds, n_envs, target):
+    """Reasons seed_dir is not a finished, registered run (empty = ok).
+
+    The single validation shared by eval's eligibility() and the notebook gate seed_complete():
+    the whole artifact set (final.zip, final_vecnorm.pkl, run_complete.json, complete.json) must
+    exist and both records must be strictly typed and agree with the run asked for.
     seeds: iterable of accepted training seeds; n_envs/target: required values.
     """
-    model_path = Path(model_path)
-    rec_path = model_path.parent / ELIGIBILITY_RECORD
-    if not rec_path.is_file():
-        return [f"no {ELIGIBILITY_RECORD} next to the checkpoint (no completed run)"]
-    try:
-        rec = json.loads(rec_path.read_text())
-    except (OSError, ValueError):
-        return [f"{ELIGIBILITY_RECORD} unreadable"]
-    if not isinstance(rec, dict):
-        return [f"{ELIGIBILITY_RECORD} unreadable"]
-    why = []
-    if model_path.name != "final.zip" or rec.get("final_checkpoint") != "final.zip":
+    d = Path(seed_dir)
+    why = [f"missing {n}" for n in FINAL_FILES + (ELIGIBILITY_RECORD, RECORD)
+           if not (d / n).is_file()]
+    if why:
+        return why
+    rec = _load_json(d / ELIGIBILITY_RECORD)
+    if rec is None:
+        return [f"{ELIGIBILITY_RECORD} unreadable or not a finite JSON object"]
+    seeds = tuple(seeds)
+    seed = rec.get("seed")
+    if rec.get("final_checkpoint") != "final.zip":
         why.append("checkpoint is not the run's final.zip")
-    if rec.get("seed") not in tuple(seeds):
-        why.append(f"seed {rec.get('seed')!r} is not a registered training seed")
-    if rec.get("n_envs") != n_envs:
+    if rec.get("final_vecnorm") != "final_vecnorm.pkl":
+        why.append(f"final_vecnorm {rec.get('final_vecnorm')!r} is not 'final_vecnorm.pkl'")
+    if not _is_int(seed) or seed not in seeds:
+        why.append(f"seed {seed!r} is not an accepted integer training seed")
+    if not _is_int(rec.get("n_envs")) or rec["n_envs"] != n_envs:
         why.append(f"n_envs {rec.get('n_envs')!r} != registered {n_envs}")
-    if rec.get("target_timesteps") != target:
+    if not _is_int(rec.get("target_timesteps")) or rec["target_timesteps"] != target:
         why.append(f"target {rec.get('target_timesteps')!r} timesteps != registered {target}")
     done = rec.get("timesteps_done")
-    if not (rec.get("target_reached") is True and isinstance(done, int) and done >= target):
+    if not (rec.get("target_reached") is True and _is_int(done) and done >= target):
         why.append(f"training incomplete: {done!r} timesteps done")
+    if "max_wall_seconds" in rec and rec["max_wall_seconds"] is not None \
+            and not _is_finite_number(rec["max_wall_seconds"]):
+        why.append(f"max_wall_seconds {rec['max_wall_seconds']!r} is not a finite number")
     try:
-        if sha256_file(model_path) != rec.get("final_sha256"):
+        if sha256_file(d / "final.zip") != rec.get("final_sha256"):
             why.append("checkpoint hash does not match the recorded final checkpoint")
-        norm = model_path.parent / (model_path.stem + "_vecnorm.pkl")
-        if sha256_file(norm) != rec.get("final_vecnorm_sha256"):
+        if sha256_file(d / "final_vecnorm.pkl") != rec.get("final_vecnorm_sha256"):
             why.append("normalisation file hash does not match the recorded one")
     except OSError as exc:
         why.append(f"cannot hash checkpoint files: {exc}")
+    crec = _load_json(d / RECORD)
+    if crec is None:
+        why.append(f"{RECORD} unreadable or not a finite JSON object")
+    else:
+        cdone, ctotal = crec.get("timesteps_done"), crec.get("total_timesteps")
+        if not (_is_int(cdone) and _is_int(ctotal)):
+            why.append(f"{RECORD} timesteps are not integers")
+        elif ctotal != target or cdone < ctotal:
+            why.append(f"{RECORD} says {cdone} of {ctotal} timesteps, registered target {target}")
     return why
 
 
+def identity_problems(model_path, seeds, n_envs, target):
+    """artifact_problems() for the run that model_path belongs to; model_path must be its final.zip."""
+    model_path = Path(model_path)
+    why = []
+    if model_path.name != "final.zip":
+        why.append("checkpoint is not the run's final.zip")
+    return why + [w for w in artifact_problems(model_path.parent, seeds, n_envs, target)
+                  if w not in why]
+
+
 def seed_complete(seed_dir, total_timesteps, seed, n_envs):
-    """True only if the whole artifact set exists AND run_complete.json matches this run
-    (seed, n_envs, target, final.zip / vecnorm hashes), i.e. eval's eligibility() will pass."""
-    d = Path(seed_dir)
-    if not all((d / n).is_file() for n in FINAL_FILES + (RECORD, ELIGIBILITY_RECORD)):
-        return False
-    try:
-        rec = json.loads((d / RECORD).read_text())
-        done, target = int(rec["timesteps_done"]), int(rec["total_timesteps"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
-    if done < target or target != int(total_timesteps):
-        return False
-    return not identity_problems(d / "final.zip", (seed,), n_envs, int(total_timesteps))
+    """True only if artifact_problems() is empty for this seed, i.e. eval's eligibility() agrees."""
+    return not artifact_problems(seed_dir, (seed,), n_envs, total_timesteps)
 
 
 def clear_artifacts(seed_dir):

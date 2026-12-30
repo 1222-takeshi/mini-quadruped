@@ -10,13 +10,15 @@ stochastic diagnostic (Amendment 2) is added or run.
 from pathlib import Path
 import json
 import os
+import re
+import shutil
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from rl.completion import ELIGIBILITY_RECORD, identity_problems, seed_complete, sha256_file, write_record
+from rl.completion import ELIGIBILITY_RECORD, artifact_problems, identity_problems, seed_complete, sha256_file, write_record
 
 try:
     from rl import train_ppo as tp
@@ -89,6 +91,7 @@ class EvalGuardTest(unittest.TestCase):
         (run / tp.COMPLETION_FILE).unlink()
         self.assertFalse(tp.eligibility(final)[0])           # no record
         reg = tp.REGISTERED
+        write_record(run, reg["total_timesteps"], reg["total_timesteps"])
         tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
                             reg["total_timesteps"], 0.0)
         self.assertEqual(tp.eligibility(final), (True, []))  # complete record
@@ -122,7 +125,8 @@ class SeedCompleteTest(unittest.TestCase):
             (d / n).write_bytes(b"x")
         if record:
             rec = dict(seed=0, n_envs=16, target_timesteps=512, timesteps_done=512,
-                       target_reached=True, final_checkpoint="final.zip")
+                       target_reached=True, final_checkpoint="final.zip",
+                       final_vecnorm="final_vecnorm.pkl")
             if (d / "final.zip").is_file() and (d / "final_vecnorm.pkl").is_file():
                 rec.update(final_sha256=sha256_file(d / "final.zip"),
                            final_vecnorm_sha256=sha256_file(d / "final_vecnorm.pkl"))
@@ -176,6 +180,94 @@ class SeedCompleteTest(unittest.TestCase):
             (d / "final.zip").write_bytes(b"changed after the record")  # hash drift
             self.assertFalse(self.gate(d))
 
+    def test_both_gates_share_one_validation(self):
+        # mid-publish (finals + run_complete.json, no complete.json) and a seed-0 set under
+        # seed 1 must be rejected by seed_complete AND identity_problems alike.
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "seed0"
+            d.mkdir()
+            self.make(d)
+            self.assertTrue(self.gate(d))
+            self.assertEqual(identity_problems(d / "final.zip", (0,), 16, 512), [])
+            (d / "complete.json").unlink()
+            self.assertFalse(self.gate(d))
+            self.assertTrue(identity_problems(d / "final.zip", (0,), 16, 512))
+            self.assertEqual(identity_problems(d / "final.zip", (0,), 16, 512),
+                             artifact_problems(d, (0,), 16, 512))
+            write_record(d, 512, 512)
+            d1 = Path(t) / "seed1"
+            shutil.copytree(d, d1)
+            self.assertFalse(self.gate(d1, seed=1))
+            self.assertTrue(identity_problems(d1 / "final.zip", (1,), 16, 512))
+            self.assertTrue(self.gate(d1, seed=0))  # same bytes are fine for the seed they name
+
+    def test_strict_record_types(self):
+        cases = [dict(seed=False), dict(seed=0.0), dict(seed="0"), dict(seed=True),
+                 dict(final_vecnorm="other.pkl"), dict(final_vecnorm=None),
+                 dict(n_envs=16.0), dict(n_envs=True), dict(timesteps_done=1e999),
+                 dict(timesteps_done=512.0), dict(target_timesteps=512.0),
+                 dict(max_wall_seconds=1e999), dict(max_wall_seconds="soon"),
+                 dict(max_wall_seconds=True), dict(final_checkpoint="ckpt.zip")]
+        for bad in cases:
+            with tempfile.TemporaryDirectory() as t:
+                d = Path(t)
+                self.make(d, **bad)
+                self.assertFalse(self.gate(d), bad)
+                self.assertTrue(identity_problems(d / "final.zip", (0,), 16, 512), bad)
+        with tempfile.TemporaryDirectory() as t:  # seed 1 == True in Python, must not match
+            d = Path(t)
+            self.make(d, seed=True)
+            self.assertFalse(seed_complete(d, 512, 1, 16))
+            self.assertTrue(identity_problems(d / "final.zip", (1,), 16, 512))
+
+    def test_overflow_and_nonfinite_literals_fail_cleanly(self):
+        big = "9" * 5000
+        for lit in ("1e999", "NaN", "Infinity", "-Infinity", big):
+            for name in ("complete.json", ELIGIBILITY_RECORD):
+                with tempfile.TemporaryDirectory() as t:
+                    d = Path(t)
+                    self.make(d)
+                    text = (d / name).read_text()
+                    key = "timesteps_done"
+                    patched = text.replace(f'"{key}": 512', f'"{key}": {lit}')
+                    self.assertNotEqual(patched, text)
+                    (d / name).write_text(patched)
+                    self.assertFalse(self.gate(d), (lit, name))
+                    self.assertTrue(identity_problems(d / "final.zip", (0,), 16, 512))
+        with tempfile.TemporaryDirectory() as t:  # complete.json written compactly by write_record
+            d = Path(t)
+            self.make(d)
+            (d / "complete.json").write_text('{"timesteps_done": 1e999, "total_timesteps": 512}')
+            self.assertFalse(self.gate(d))
+            (d / "complete.json").write_text('{"timesteps_done": true, "total_timesteps": 512}')
+            self.assertFalse(self.gate(d))
+            (d / "complete.json").write_text('{"timesteps_done": 512.0, "total_timesteps": 512}')
+            self.assertFalse(self.gate(d))
+
+    def test_env_tests_fail_not_skip_when_deps_required(self):
+        import subprocess
+        code = ("import sys, runpy; sys.modules['numpy'] = None; "
+                "runpy.run_path(sys.argv[1], run_name='probe')")
+        script = str(Path(__file__).parent / "test_env.py")
+        env = {k: v for k, v in os.environ.items() if k != "REQUIRE_RL_DEPS"}
+        ok = subprocess.run([sys.executable, "-I", "-c", code, script], env=env,
+                            capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stderr)  # optional deps: still a skip
+        env["REQUIRE_RL_DEPS"] = "1"
+        bad = subprocess.run([sys.executable, "-I", "-c", code, script], env=env,
+                             capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("numpy", bad.stderr)
+
+    def test_notebook_commands_do_not_depend_on_working_directory(self):
+        nb = json.loads((Path(__file__).parent / "colab_rl_gait.ipynb").read_text())
+        for c in nb["cells"]:
+            for line in "".join(c["source"]).splitlines():
+                if line.lstrip().startswith("!") and "rl/" in line:
+                    for m in re.finditer(r"rl/", line):
+                        self.assertTrue(line[:m.start()].endswith("/content/mini-quadruped/"),
+                                        line)
+
     def test_notebook_uses_gate(self):
         nb = json.loads((Path(__file__).parent / "colab_rl_gait.ipynb").read_text())
         src = "\n".join("".join(c["source"]) for c in nb["cells"])
@@ -189,6 +281,23 @@ class SeedCompleteTest(unittest.TestCase):
 
 @unittest.skipIf(tp is None, "stable-baselines3/mujoco not installed")
 class DisconnectResumeTest(unittest.TestCase):
+    def test_startup_failure_keeps_final_artifacts(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = ["train", "--out", str(out), "--n-envs", "1", "--checkpoint-freq", "256"]
+            tp.main(base + ["--total-timesteps", "512"])
+            names = ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json")
+            before = {n: (out / n).read_bytes() for n in names}
+            # Resume that must train (target above the finished run) but whose logger cannot
+            # initialise: progress.csv is a directory.
+            (out / "progress.csv").unlink()
+            (out / "progress.csv").mkdir()
+            with self.assertRaises(OSError):
+                tp.main(base + ["--total-timesteps", "768", "--resume"])
+            for n in names:
+                self.assertEqual((out / n).read_bytes(), before[n], n)
+
+
     def test_checkpoint_at_target_without_finals_completes(self):
         with tempfile.TemporaryDirectory() as t:
             out = Path(t) / "seed0"
