@@ -17,6 +17,7 @@ import argparse
 import csv
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import time
@@ -65,7 +66,12 @@ def eligibility(model_path):
     The preregistration scores only the final checkpoint of a training seed; smoke,
     wall-clock-limited and intermediate checkpoints are not scored.
     """
-    why = identity_problems(model_path, REGISTERED_SEEDS, REGISTERED["n_envs"],
+    model_path = Path(model_path)
+    seeds = REGISTERED_SEEDS
+    m = re.fullmatch(r"seed(\d+)", model_path.parent.name)
+    if m:  # a seed<N> folder must hold seed N's run (e.g. not seed 0's set copied under seed1)
+        seeds = tuple(s for s in REGISTERED_SEEDS if s == int(m.group(1)))
+    why = identity_problems(model_path, seeds, REGISTERED["n_envs"],
                             REGISTERED["total_timesteps"])
     return not why, why
 
@@ -132,7 +138,6 @@ def train(args):
         print(f"already at {done0} >= {args.total_timesteps} timesteps; nothing to train")
         venv.close()
         return
-    clear_artifacts(out)  # training will run: drop any partial final set; republished, record last
 
     start = time.time()
     # Timesteps covered by the last completed optimisation update. A wall-clock stop
@@ -182,7 +187,9 @@ def train(args):
         model.save(out / "checkpoints" / name)
         venv.save(str(out / "checkpoints" / f"{name}_vecnorm.pkl"))
 
-    model.learn(total_timesteps=remaining, callback=Log(),
+    callback = Log()  # logger initialised: nothing below can fail before training starts
+    clear_artifacts(out)  # training will run: drop any partial final set; republished, record last
+    model.learn(total_timesteps=remaining, callback=callback,
                 reset_num_timesteps=False)
     model.save(out / "final")
     venv.save(str(out / "final_vecnorm.pkl"))

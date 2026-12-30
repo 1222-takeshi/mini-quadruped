@@ -52,6 +52,8 @@ jobs:
         run: python3 -m pip install -q -r rl/requirements.txt
 
       - name: Test RL environment
+        env:
+          REQUIRE_RL_DEPS: "1"
         run: python3 rl/test_env.py
 
       - name: Test RL eval guard (RL dependencies are required here, never skipped)

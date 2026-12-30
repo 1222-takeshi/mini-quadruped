@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Basic tests for rl/quadruped_env.py (skipped if gymnasium/mujoco are missing).
+"""Basic tests for rl/quadruped_env.py (skipped if gymnasium/mujoco are missing, unless REQUIRE_RL_DEPS=1).
 
     rl/.venv/bin/python rl/test_env.py
 """
 
 from pathlib import Path
+import os
 import sys
 import unittest
 
@@ -13,7 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
     import numpy as np
     from rl import quadruped_env as qe
-except ImportError:  # CI runners without the optional RL dependencies
+except ImportError:  # runners without the optional RL dependencies
+    if os.environ.get("REQUIRE_RL_DEPS"):  # CI installs them: a skip would hide the tests
+        raise
     qe = None
 
 
