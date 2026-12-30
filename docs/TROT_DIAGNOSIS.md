@@ -773,6 +773,156 @@ FR 0.0309, RL 0.0183 and RR 0.0429.
   a run where saturation is not near-total, or the measurements listed in the
   synthesis below.
 
+## 11. Hold-Phase Saturation: Which PD Term Reaches the Cap
+
+> **Scope.** This is analysis of the MuJoCo model as configured, with
+> **assumed** actuator parameters (`kp`, `kv`, the 0.177 N·m cap, the 0.5 ms
+> timestep and the integrator). None of them has been measured on the real
+> servos. Nothing here is a property of the MG90S or of the robot.
+
+**Answer.** In this model the hold-phase saturation comes from the **velocity
+term** `kv·qd`, not from position error. Position error alone never reaches the
+cap during the hold. Gravity and stance loads are far below it. The velocity
+term exceeds it several times over because the joints chatter with alternating
+velocity sign.
+
+**Data used.** The thresholds come from the MJCF (`tools/make_mjcf.py`,
+`simulation/mini_quadruped.xml`). The recorded runs are
+`simulation/foot_plane_fix/`, `simulation/spawn_height_fix/`,
+`simulation/gain_study/`, `simulation/lag_model/` and
+`simulation/mujoco_feasibility_result.json`. `tools/hold_saturation.py` computes
+the thresholds and the hold counts. The hold is steps 0–999.
+
+### Thresholds at which one actuator reaches the cap
+
+Every actuator is `position` with `kp = 1.0 N·m/rad`, `kv = 0.03 N·m·s/rad`
+and force range ±0.177 N·m (`KP`, `KV` in `tools/make_mjcf.py`; cap from
+`dynamics_params.json`). MuJoCo's command is `kp·(ctrl − q) − kv·qd`, clipped
+to the cap. Setting the command equal to the cap gives:
+
+- position error alone: `0.177 / 1.0 = 0.177 rad` (10.14°);
+- velocity alone: `0.177 / 0.03 = 5.90 rad/s`;
+- in general `1.0·e − 0.03·qd = 0.177`, so a combination of a smaller error and
+  a smaller opposing-sign velocity also reaches it (error positive, `qd`
+  negative, or the mirror image).
+
+### What the hold commands and loads rule out
+
+- The hold command is constant (`targets[0]`, the row-0 pose). The row-0
+  targets are inside the joint ranges, and the largest exceedance anywhere in
+  the commanded cycle is 0.0005 rad. A joint-limit offset cannot produce a
+  0.177 rad error. This agrees with the clamp study.
+- Gravity-only torque is at most 2.7% of the cap
+  ([`required_torque.py`](../tools/required_torque.py)), which is about
+  0.005 rad of position error. That estimate leaves out stance reactions. At
+  the row-0 pose, with a quarter of the 3.112 N weight (0.778 N) pushing up on
+  each foot, the joint torques are 0.0140 N·m at each hip (7.9% of the cap) and
+  0.0278 N·m at the FL and RR knees (15.7%), 0.0121 N·m at the FR and RL knees
+  (6.8%). With the whole weight on one foot they scale by four, to at most
+  about 63% of the cap. A static load therefore cannot saturate an actuator.
+
+### Recorded runs
+
+| Run | Hold steps saturated | First saturated step | Gait steps saturated |
+|---|---:|---:|---:|
+| `foot_plane_fix` | 0 / 1000 | none | 15,877 / 16,000 (99.23%) |
+| `spawn_height_fix` | 994 / 1000 (99.4%) | 6 | 16,000 / 16,000 |
+| `gain_study` `kp` ×5 | 994 / 1000 | 6 | |
+| `gain_study` `kp` ×20 | 994 / 1000 | 5 | |
+| `gain_study` `kp` ×5, `kv` ×10 | 998 / 1000 | 2 | |
+| `lag_model` (velocity-feedback actuator) | 997 / 1000 | 3 | |
+
+- **Correction to earlier wording.** The statement that every post-fix variant
+  saturated on over 99% of hold steps holds for the spawn-height run and the
+  variants derived from it. It does not hold for `foot_plane_fix`, whose hold
+  had no saturated step. The pre-fix clamp and clearance runs had 4 / 1000. The
+  over-99% figure for that run applies to the gait phase only.
+- **Recorded tracking error cannot settle it.** `max_joint_tracking_error_rad`
+  is a maximum over the whole run, not the hold: 0.2374 (`foot_plane_fix`),
+  0.2895 (`spawn_height_fix`). Both exceed 0.177 rad, but the run includes the
+  gait and the fall. The committed
+  `mujoco_feasibility_result.json` (0.2470 rad, 93.97% of steps saturated) is
+  an older run from before the foot-plane fix, with no time series, so its hold
+  fraction cannot be recovered.
+- **Gain variants point away from position.** Raising `kp` by 5 or 20 times
+  moves the position threshold to 0.0354 and 0.0089 rad. The hold count stays at
+  994 and the first saturated step stays at 5–6. Raising `kv` by 10 times
+  moves the first saturated step to 2 and the count to 998. Onset follows `kv`,
+  not `kp`.
+
+### New hold-only replay (the committed data cannot attribute the term)
+
+The time series record only an any-actuator boolean. They hold no per-joint
+position, velocity or force. The attribution therefore needs one new
+simulation: `python3 tools/hold_saturation.py --probe` replays the 1000 hold
+steps of the spawn-height configuration (same row-0 pose, spawn offset,
+constant command, MuJoCo 4.2.0) and logs per-joint error and velocity. It
+reproduces the recorded count exactly, **994 / 1000 saturated steps**, which
+shows that it matches the runner's hold. It does not replay the gait.
+
+| Joint | max abs error (rad) | max abs velocity (rad/s) | max `kp·e` (N·m) | max `kv·qd` (N·m) |
+|---|---:|---:|---:|---:|
+| FL hip | 0.0165 | 8.32 | 0.0165 | 0.250 |
+| FL knee | 0.1651 | 23.90 | 0.1651 | 0.717 |
+| FR hip | 0.0445 | 7.79 | 0.0445 | 0.234 |
+| FR knee | 0.1201 | 24.65 | 0.1201 | 0.740 |
+| RL hip | 0.0295 | 11.53 | 0.0295 | 0.346 |
+| RL knee | 0.1468 | 26.51 | 0.1468 | 0.795 |
+| RR hip | 0.0102 | 9.20 | 0.0102 | 0.276 |
+| RR knee | 0.0992 | 24.46 | 0.0992 | 0.734 |
+
+- Position error stays below the 0.177 rad threshold on every joint (largest
+  0.165 rad, FL knee). Its term never reaches the cap on its own.
+- Every joint's velocity passes the 5.90 rad/s threshold. Hips reach 7.8 to
+  11.5 rad/s and knees 23.9 to 26.5 rad/s. The velocity term reaches 0.23 to
+  0.80 N·m, up to 4.5 times the cap.
+- Of the 4,244 saturated actuator-steps in the hold, **3,702 (87.2%)** have the
+  velocity term alone at or above the cap. **None** has the position term alone
+  at or above the cap. The other 542 (12.8%) need both terms.
+- Joint velocity changes sign on 622 to 921 of the 1000 steps per joint, which
+  is a chatter, not a drift or a slow oscillation.
+
+### Why the velocity term is large (consistent with the data, not isolated)
+
+The MJCF sets no integrator, so MuJoCo uses its default explicit Euler step. For
+a joint with reflected inertia `I`, an explicit velocity-feedback step has the
+factor `1 − kv·dt/I`, which diverges when `kv·dt/I > 2`. With `kv = 0.03` and
+`dt = 0.0005 s` at the row-0 pose:
+
+| Joint | `I` base locked (kg·m²) | `kv·dt/I` base locked | `I` base free | `kv·dt/I` base free |
+|---|---:|---:|---:|---:|
+| hip | 4.24e-5 | 0.35 | 1.8e-5 to 2.3e-5 | 0.67 to 0.85 |
+| knee | 6.08e-6 | **2.47** | about 3.4e-6 to 3.5e-6 | **4.3 to 4.4** |
+
+The knee ratio is above 2 even with the base locked, so the knee's velocity
+loop is unstable in time until the force clip stops the growth. A saturated
+chattering limit cycle fits the sign flips above, the onset within a few steps
+(faster with 10 times `kv`), the insensitivity to `kp`, and the saturation of
+the rate-limited lag model, whose velocity gain (0.1) is larger. It also fits
+the loaded case: `foot_plane_fix` kept its feet pressed on the floor through the
+hold and was not saturated, while legs that leave the floor are light. The hips
+have ratios below 1 and their velocity excursions are not explained by this
+calculation alone. They probably follow from coupling through the base.
+
+**Not tested.** I did not run the model with an implicit integrator or a smaller
+timestep, which would confirm that the chatter is numerical. I also did not
+isolate the hips. The loaded-leg explanation for `foot_plane_fix` is inference.
+
+### What this does and does not show
+
+- It shows that, with these assumed gains and this integrator, hold saturation
+  is a velocity-term effect and the 0.177 N·m cap is not being approached by
+  any load.
+- It does not show that the real servos saturate or chatter. The real servo's
+  control law, internal gains, deadband and dynamics are unknown, and `kp`,
+  `kv` and the cap are assumptions (`dynamics_params.json`).
+- The gait-phase saturation in section 10 may have a different mix of terms.
+  This analysis covers the hold only.
+- Next step if it matters: rerun the hold with the implicit integrator or
+  half the timestep. If saturation disappears, the saturation reported
+  throughout sections 6 to 10 is a simulation artefact and those
+  trot results need redoing.
+
 ## Synthesis: what the diagnosis established and what remains open
 
 - **Two geometry faults were fixed.** The lower-link collision boxes extended
@@ -803,7 +953,8 @@ FR 0.0309, RL 0.0183 and RR 0.0429.
   0.38% of the cap). The largest magnitudes over the commanded trot are
   0.004797 N·m per hip and 0.001005 N·m per knee (2.71% and 0.57%).
   Gravity on the suspended legs alone is therefore too small to explain
-  saturation. The calculation leaves stance ground reactions and
+  saturation. [Section 11](#11-hold-phase-saturation-which-pd-term-reaches-the-cap)
+  traces the hold saturation to the velocity term of the assumed PD gains. The calculation leaves stance ground reactions and
   acceleration loads open, and the observed saturation depends on the
   assumed controller and contact dynamics. Hardware torque margin and
   tracking under load remain unverified.

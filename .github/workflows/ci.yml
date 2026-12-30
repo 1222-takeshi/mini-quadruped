@@ -203,3 +203,6 @@ jobs:
 
       - name: Test MuJoCo feasibility runner and timeseries output
         run: python3 tools/test_mujoco_feasibility.py
+
+      - name: Test hold-phase saturation analysis
+        run: python3 tools/test_hold_saturation.py
