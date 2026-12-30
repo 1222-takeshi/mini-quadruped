@@ -37,6 +37,10 @@ W_EFFORT = 0.05
 W_FALL = 5.0
 
 
+_INSTABILITY_WARNINGS = (mujoco.mjtWarning.mjWARN_BADQPOS, mujoco.mjtWarning.mjWARN_BADQVEL,
+                         mujoco.mjtWarning.mjWARN_BADQACC)
+
+
 class QuadrupedEnv(gym.Env):
     metadata = {"render_modes": ["rgb_array"], "render_fps": 50}
 
@@ -92,6 +96,10 @@ class QuadrupedEnv(gym.Env):
                 non_foot = True
         self._contacts, self._non_foot = feet, non_foot
 
+    def _instability_counts(self):
+        """MuJoCo's bad-qpos/qvel/qacc warning counters (incremented on an internal reset)."""
+        return tuple(int(self.data.warning[w].number) for w in _INSTABILITY_WARNINGS)
+
     def _state_finite(self):
         """Simulator state the env reads or steps: positions, velocities, accelerations,
         controls, actuator forces and the base rotation."""
@@ -145,8 +153,13 @@ class QuadrupedEnv(gym.Env):
         saturated = False
         state_finite = True
         for _ in range(self.n_substeps):
+            before = self._instability_counts()
+            t0 = float(self.data.time)
             mujoco.mj_step(self.model, self.data)
-            state_finite &= self._state_finite()
+            # MuJoCo resets non-finite qpos/qvel/qacc internally, which leaves a finite
+            # state behind: a counted warning or a clock that did not advance is a failure.
+            state_finite &= (self._instability_counts() == before
+                             and self.data.time > t0 and self._state_finite())
             saturated |= bool((np.abs(self.data.actuator_force)
                                >= self._force_cap - 1e-9).any())
         self._steps += 1
