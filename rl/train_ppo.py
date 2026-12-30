@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Train / evaluate PPO on the mini-quadruped MuJoCo environment (simulation only).
+
+Registered setup: docs/RL_GAIT_PREREGISTRATION.md. From the repository root:
+
+    rl/.venv/bin/python rl/train_ppo.py train --out runs/seed0 --seed 0
+    rl/.venv/bin/python rl/train_ppo.py eval --checkpoint runs/seed0/final.zip \
+        --out runs/seed0/eval
+
+Video rendering needs an OpenGL backend; on a headless machine use MUJOCO_GL=egl.
+Results describe the simulation only, not real servos.
+"""
+
+import argparse
+import csv
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("MUJOCO_GL", "egl")  # headless; must precede the mujoco import
+
+import numpy as np  # noqa: E402
+
+from rl.quadruped_env import CONTROL_DT, QuadrupedEnv  # noqa: E402
+
+# Registered hyperparameters (docs/RL_GAIT_PREREGISTRATION.md).
+PPO_KWARGS = dict(n_steps=256, batch_size=512, n_epochs=10, learning_rate=3e-4,
+                  gamma=0.99, gae_lambda=0.95, clip_range=0.2, ent_coef=0.0,
+                  vf_coef=0.5, max_grad_norm=0.5)
+REGISTERED = dict(total_timesteps=3_000_000, n_envs=16, checkpoint_freq=100_000,
+                  eval_episodes=20, eval_seed0=1000)
+
+
+def make_env(seed):
+    def thunk():
+        env = QuadrupedEnv()
+        env.reset(seed=seed)
+        return env
+    return thunk
+
+
+def train(args):
+    import torch
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.callbacks import BaseCallback
+    from stable_baselines3.common.vec_env import (DummyVecEnv, SubprocVecEnv,
+                                                  VecMonitor, VecNormalize)
+
+    out = Path(args.out)
+    (out / "checkpoints").mkdir(parents=True, exist_ok=True)
+    vec_cls = DummyVecEnv if args.n_envs == 1 else SubprocVecEnv
+    venv = vec_cls([make_env(args.seed * 100 + i) for i in range(args.n_envs)])
+    venv = VecNormalize(VecMonitor(venv), norm_obs=True, norm_reward=False, clip_obs=10.0)
+    kwargs = dict(PPO_KWARGS)
+    kwargs["policy_kwargs"] = dict(net_arch=dict(pi=[64, 64], vf=[64, 64]),
+                                   activation_fn=torch.nn.Tanh)
+    model = PPO("MlpPolicy", venv, seed=args.seed, device="cpu", verbose=0, **kwargs)
+
+    start = time.time()
+    next_ckpt = [args.checkpoint_freq]
+
+    class Log(BaseCallback):
+        def __init__(self):
+            super().__init__()
+            self.f = open(out / "progress.csv", "w", newline="")
+            self.w = csv.writer(self.f)
+            self.w.writerow(["timesteps", "wall_s", "mean_step_reward", "ep_rew_mean",
+                             "ep_len_mean", "finite"])
+
+        def _on_step(self):
+            if args.max_wall_seconds and time.time() - start > args.max_wall_seconds:
+                print("wall-clock limit reached; stopping", flush=True)
+                return False
+            return True
+
+        def _on_rollout_end(self):
+            rew = self.model.rollout_buffer.rewards
+            buf = self.model.ep_info_buffer
+            er = float(np.mean([e["r"] for e in buf])) if buf else float("nan")
+            el = float(np.mean([e["l"] for e in buf])) if buf else float("nan")
+            self.w.writerow([self.num_timesteps, f"{time.time() - start:.1f}",
+                             f"{float(rew.mean()):.6f}", f"{er:.4f}", f"{el:.1f}",
+                             bool(np.isfinite(rew).all())])
+            self.f.flush()
+            while self.num_timesteps >= next_ckpt[0]:
+                save(f"ckpt_{next_ckpt[0]}")
+                next_ckpt[0] += args.checkpoint_freq
+
+        def _on_training_end(self):
+            self.f.close()
+
+    def save(name):
+        model.save(out / "checkpoints" / name)
+        venv.save(str(out / "checkpoints" / f"{name}_vecnorm.pkl"))
+
+    model.learn(total_timesteps=args.total_timesteps, callback=Log())
+    model.save(out / "final")
+    venv.save(str(out / "final_vecnorm.pkl"))
+    (out / "train_config.json").write_text(json.dumps(
+        dict(seed=args.seed, n_envs=args.n_envs, total_timesteps=args.total_timesteps,
+             timesteps_done=int(model.num_timesteps), checkpoint_freq=args.checkpoint_freq,
+             max_wall_seconds=args.max_wall_seconds,
+             registered_total_timesteps=REGISTERED["total_timesteps"],
+             ppo=dict(PPO_KWARGS, policy_kwargs="pi/vf [64,64] tanh")), indent=2) + "\n")
+    print(f"saved {out / 'final.zip'} after {model.num_timesteps} timesteps")
+    venv.close()
+
+
+def acceptance(episodes):
+    """Registered acceptance criteria (docs/RL_GAIT_PREREGISTRATION.md), one seed."""
+    dist = np.array([e["forward_distance_m"] for e in episodes])
+    lat = np.array([e["lateral_displacement_m"] for e in episodes])
+    up = np.array([e["time_upright_s"] for e in episodes])
+    clean = np.array([not e["fell"] for e in episodes])
+    c = {
+        "1_finite": all(e["finite"] for e in episodes),
+        "2_upright": bool(clean.sum() >= 18 and up.mean() >= 9.0),
+        "3_forward": bool(dist.mean() >= 0.15 and (dist >= 0.05).sum() >= 18),
+        "4_heading": bool(lat.mean() <= 0.5 * dist.mean()),
+    }
+    c["pass"] = all(c.values())
+    return c
+
+
+def evaluate(args):
+    import imageio.v2 as imageio
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
+
+    ckpt = Path(args.checkpoint)
+    model_path = ckpt if ckpt.suffix == ".zip" else ckpt.with_suffix(".zip")
+    norm_path = model_path.parent / (model_path.stem + "_vecnorm.pkl")
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    model = PPO.load(model_path, device="cpu")
+    norm = VecNormalize.load(str(norm_path), DummyVecEnv([QuadrupedEnv]))
+    norm.training = False
+
+    registered = (args.episodes == REGISTERED["eval_episodes"]
+                  and args.seed0 == REGISTERED["eval_seed0"] and args.steps == 500)
+    env = QuadrupedEnv(episode_steps=args.steps)
+    episodes = []
+    frames = []
+    for k in range(args.episodes):
+        seed = args.seed0 + k
+        obs, info = env.reset(seed=seed)
+        x0, y0 = info["x"], info["y"]
+        n, fell, finite, sat, feet = 0, False, True, 0, 0
+        record = (k == 0 and not args.no_video)
+        if record:
+            frames.append(env.render())
+        while True:
+            action, _ = model.predict(norm.normalize_obs(obs[None, :]), deterministic=True)
+            obs, r, term, trunc, info = env.step(action[0])
+            n += 1
+            finite &= info["finite"]
+            sat += info["saturated"]
+            feet += info["n_feet"]
+            if record:
+                frames.append(env.render())
+            if term:
+                fell = True
+            if term or trunc:
+                break
+        episodes.append(dict(
+            seed=seed, steps=n, fell=bool(fell), finite=bool(finite),
+            forward_distance_m=info["x"] - x0,
+            lateral_displacement_m=abs(info["y"] - y0),
+            time_upright_s=n * CONTROL_DT if fell else args.steps * CONTROL_DT,
+            frac_steps_saturated=sat / n, mean_feet_in_contact=feet / n))
+    env.close()
+
+    dist = [e["forward_distance_m"] for e in episodes]
+    up = [e["time_upright_s"] for e in episodes]
+    summary = dict(
+        checkpoint=str(model_path), registered_protocol=registered, episodes=len(episodes),
+        seeds=[args.seed0, args.seed0 + args.episodes - 1], episode_steps=args.steps,
+        n_fell=sum(e["fell"] for e in episodes),
+        forward_distance_m=dict(mean=float(np.mean(dist)), min=float(np.min(dist)),
+                                max=float(np.max(dist))),
+        time_upright_s=dict(mean=float(np.mean(up)), min=float(np.min(up))),
+        lateral_displacement_m_mean=float(np.mean([e["lateral_displacement_m"] for e in episodes])),
+        frac_steps_saturated_mean=float(np.mean([e["frac_steps_saturated"] for e in episodes])),
+        mean_feet_in_contact=float(np.mean([e["mean_feet_in_contact"] for e in episodes])),
+        acceptance_if_registered=acceptance(episodes) if registered else None,
+        note="simulation only; says nothing about real servo gait quality")
+    (out / "eval.json").write_text(json.dumps(dict(summary=summary, episodes=episodes),
+                                               indent=2) + "\n")
+    print(json.dumps(summary, indent=2))
+    if frames:
+        video = out / f"episode_seed{args.seed0}.mp4"
+        imageio.mimsave(video, frames, fps=int(round(1 / CONTROL_DT)), macro_block_size=1)
+        print(f"wrote {video} ({len(frames)} frames)")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    t = sub.add_parser("train")
+    t.add_argument("--out", required=True)
+    t.add_argument("--seed", type=int, default=0)
+    t.add_argument("--n-envs", type=int, default=REGISTERED["n_envs"])
+    t.add_argument("--total-timesteps", type=int, default=REGISTERED["total_timesteps"])
+    t.add_argument("--checkpoint-freq", type=int, default=REGISTERED["checkpoint_freq"])
+    t.add_argument("--max-wall-seconds", type=float, default=0.0)
+    e = sub.add_parser("eval")
+    e.add_argument("--checkpoint", required=True)
+    e.add_argument("--out", required=True)
+    e.add_argument("--episodes", type=int, default=REGISTERED["eval_episodes"])
+    e.add_argument("--seed0", type=int, default=REGISTERED["eval_seed0"])
+    e.add_argument("--steps", type=int, default=500)
+    e.add_argument("--no-video", action="store_true")
+    args = p.parse_args(argv)
+    train(args) if args.cmd == "train" else evaluate(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -186,3 +186,78 @@ variation, terrain, turning, speed commands, gait style (a policy that
 shuffles or drags feet is not excluded by these criteria beyond the belly/leg
 drag term), and sim-to-real transfer. Open-loop host-trot results in the
 diagnosis are a separate study and are not used as a baseline here.
+
+## Smoke check (added after the smoke run)
+
+This section was added after the preregistration commit and does not change
+any registered item above. **These numbers are a smoke check that the pipeline
+runs. They are not results of the study, were not evaluated against the
+acceptance criteria, and count for nothing toward them.**
+
+Setup, deliberately small and not the registered budget: training seed 0,
+4 envs, 20,480 timesteps (20 PPO updates; registered: 16 envs, 3,000,000
+timesteps), checkpoint every 8,192 steps, hard wall-clock limit 300 s, all
+other PPO settings as registered, registered (Euler) model. Python 3.12.3,
+mujoco 4.2.0, gymnasium 1.4.0, stable-baselines3 2.9.2, torch 2.16.0 (CPU),
+numpy 2.6.0, imageio 2.39.0 in `rl/.venv`. Commands:
+
+```
+rl/.venv/bin/python rl/train_ppo.py train --out OUT/run --seed 0 --n-envs 4 \
+    --total-timesteps 20480 --checkpoint-freq 8192 --max-wall-seconds 300
+rl/.venv/bin/python rl/train_ppo.py eval --checkpoint OUT/run/final.zip --out OUT/eval
+```
+
+What ran:
+
+- Training started and finished in 29 s of training wall time (about 34 s
+  including start-up), all 20,480 timesteps. Checkpoints written:
+  `ckpt_8192`, `ckpt_16384`, `final` (each with its normalisation file).
+- Rollout reward values were finite at all 20 updates and changed from update
+  to update. Mean per-step reward over each 1,024-step rollout, first to
+  last: -1.443 (1,024 steps), -1.329, -1.198, ..., -0.783 (18,432), -1.288
+  (19,456), -1.098 (20,480); range -1.443 to -0.783. Mean episodic return
+  (SB3 monitor, last 100 episodes): -72.4 at the first update, -430.3 at the
+  second, -391.9 at the last (mean episode length 354 steps at the end).
+- Evaluation ran with the registered protocol (20 episodes, seeds 1000-1019,
+  500 steps, deterministic) on the smoke `final` checkpoint: 19 of 20
+  episodes fell, mean time upright 5.66 s (min 2.98 s), mean forward
+  distance -1.54 m (min -11.15 m, max +5.89 m), mean lateral displacement
+  3.76 m, actuator saturated on 100% of steps, mean 1.01 feet in contact. The
+  evaluator also prints the registered acceptance check, which fails every
+  criterion except "finite"; that is expected for a 20k-step policy and is not
+  a result.
+- An MP4 of episode seed 1000 rendered (EGL backend, 480x360, 409 frames at
+  50 fps, 8.2 s before the fall).
+- Tests: `rl/test_env.py` (6 tests: reset/step shapes, finite rewards, spawn
+  height, seed determinism, standing stays up, truncation, neutral pose) pass,
+  as do the existing `tools/`, `cad/` and `software` host test scripts run
+  here.
+
+### Finding: the registered model is numerically unstable under explicit integration
+
+The magnitudes above are implausible for a 0.3 kg robot over 10 s (metres of
+travel, saturation on every step, even from a near-random policy). A
+diagnostic with the zero action ("stand at neutral"), 5 seeds, 5 s,
+`rl/diag_stand.py`, found:
+
+| integrator | max joint speed | steps with saturated actuator | mean |x| | mean tilt at end | fell |
+|---|---|---|---|---|---|
+| Euler (registered) | 23.3 rad/s | 100% | 5.26 m | 30.0 deg | 3 of 5 |
+| implicitfast | 1.41 rad/s | 0% | 0.002 m | 0.2 deg | 0 of 5 |
+| implicit | 1.41 rad/s | 0% | 0.002 m | 0.2 deg | 0 of 5 |
+
+With the registered Euler integrator, a robot commanded to stand still
+chatters between the force limits and skates across the floor; with the
+implicit integrators the same model and gains stand still. This is consistent
+with the open question in the diagnosis
+([section 11](TROT_DIAGNOSIS.md#11-hold-phase-saturation-which-pd-term-reaches-the-cap)),
+and is not specific to RL: the `kv = 0.03` velocity term acts on very small
+link inertias at a 0.5 ms explicit step. The effect for this study is that a
+policy trained in the registered setup can earn forward distance from
+numerical chatter, so passing the registered criteria there would not mean a
+gait. The registered setup was left unchanged (the environment's `integrator`
+argument defaults to the MJCF's Euler and exists only for this diagnostic).
+Whether to amend the registration (for example to `implicitfast`, recorded as
+a dated amendment before any full run, with the acceptance criteria
+untouched) is a decision for the study owner before the full 3M-step run; no
+full run has been started.
