@@ -842,8 +842,14 @@ to the cap. Setting the command equal to the cap gives:
   0.2895 (`spawn_height_fix`). Both exceed 0.177 rad, but the run includes the
   gait and the fall. The committed
   `mujoco_feasibility_result.json` (0.2470 rad, 93.97% of steps saturated) is
-  an older run from before the foot-plane fix, with no time series, so its hold
-  fraction cannot be recovered.
+  an older run from before the foot-plane fix. The 93.97% is the whole run
+  (hold and gait), not the hold. Its hold fraction **can** be recovered: the
+  file is byte-identical (same SHA-256, `dbced309...09cec9`) to
+  `simulation/clamp_study/default.json` and
+  `simulation/clearance_study/default.json`, whose committed per-step series
+  (`default.jsonl` in each) give **4 / 1000 saturated hold steps** (first at
+  step 139) and 15,971 / 16,000 gait steps. The hold was essentially
+  unsaturated in that run, and the whole-run figure comes from the gait phase.
 - **Gain variants point away from position.** Raising `kp` by 5 or 20 times
   moves the position threshold to 0.0354 and 0.0089 rad. The hold count stays at
   994 and the first saturated step stays at 5–6. Raising `kv` by 10 times
@@ -876,10 +882,16 @@ shows that it matches the runner's hold. It does not replay the gait.
 - Every joint's velocity passes the 5.90 rad/s threshold. Hips reach 7.8 to
   11.5 rad/s and knees 23.9 to 26.5 rad/s. The velocity term reaches 0.23 to
   0.80 N·m, up to 4.5 times the cap.
-- Of the 4,244 saturated actuator-steps in the hold, **3,702 (87.2%)** have the
+- Of the 4,244 saturated actuator-steps in the hold, **4,100 (96.6%)** have the
   velocity term alone at or above the cap. **None** has the position term alone
-  at or above the cap. The other 542 (12.8%) need both terms.
-- Joint velocity changes sign on 622 to 921 of the 1000 steps per joint, which
+  at or above the cap. The other 144 (3.4%) are combinations: neither term
+  reaches the cap alone, but together they do. (An earlier version of this
+  section gave 3,702 and 542. It sampled error and velocity after `mj_step`
+  but classified the force computed from the pre-step state. The probe now
+  samples before the step and checks that the sampled state reproduces the
+  force to within 1e-9 N·m. The maxima in the table above are unchanged to the
+  digits shown.)
+- Joint velocity changes sign on 621 to 920 of the 1000 steps per joint, which
   is a chatter, not a drift or a slow oscillation.
 
 ### Why the velocity term is large (consistent with the data, not isolated)
