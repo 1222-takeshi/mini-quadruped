@@ -1,0 +1,11 @@
+# Dependencies for the rl/ package (see docs/RL_GAIT_PREREGISTRATION.md).
+# Install into a local venv:  python3 -m venv rl/.venv && rl/.venv/bin/pip install -r rl/requirements.txt
+# The CPU-only torch wheel is enough for this small MLP policy.
+--extra-index-url https://download.pytorch.org/whl/cpu
+mujoco>=3.1
+numpy>=1.26
+gymnasium>=1.0
+stable-baselines3>=2.3
+torch>=2.2
+imageio>=2.34
+imageio-ffmpeg>=0.5
