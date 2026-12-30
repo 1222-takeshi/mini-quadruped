@@ -146,12 +146,15 @@ class QuadrupedEnv(gym.Env):
         return self._obs(), {"x": float(self.data.qpos[0]), "y": float(self.data.qpos[1])}
 
     def step(self, action):
+        # Snapshot the incoming state first: qacc, actuator_force and xmat are recomputed by
+        # mj_step without a warning, so non-finite values there would otherwise vanish.
+        incoming_finite = self._state_finite()
         action = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
         target = np.clip(Q_NEUTRAL + ACTION_SCALE * action, self._lo, self._hi)
         self.data.ctrl[:] = target
         x0 = float(self.data.qpos[0])
         saturated = False
-        state_finite = True
+        state_finite = incoming_finite
         for _ in range(self.n_substeps):
             before = self._instability_counts()
             t0 = float(self.data.time)

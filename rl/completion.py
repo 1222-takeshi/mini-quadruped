@@ -82,8 +82,13 @@ def artifact_problems(seed_dir, seeds, n_envs, target):
     if not _is_int(rec.get("target_timesteps")) or rec["target_timesteps"] != target:
         why.append(f"target {rec.get('target_timesteps')!r} timesteps != registered {target}")
     done = rec.get("timesteps_done")
+    optimised = rec.get("timesteps_optimised")
     if not (rec.get("target_reached") is True and _is_int(done) and done >= target):
         why.append(f"training incomplete: {done!r} timesteps done")
+    if not (_is_int(optimised) and optimised >= target):
+        # Records without this field predate the optimised-step accounting and cannot show
+        # that the final update covered the target (e.g. a wall-clock cutoff).
+        why.append(f"training incomplete: {optimised!r} timesteps optimised, target {target}")
     if "max_wall_seconds" in rec and rec["max_wall_seconds"] is not None \
             and not _is_finite_number(rec["max_wall_seconds"]):
         why.append(f"max_wall_seconds {rec['max_wall_seconds']!r} is not a finite number")
