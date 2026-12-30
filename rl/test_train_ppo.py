@@ -128,7 +128,7 @@ class SeedCompleteTest(unittest.TestCase):
             (d / n).write_bytes(b"x")
         if record:
             rec = dict(seed=0, n_envs=16, target_timesteps=512, timesteps_done=512,
-                       target_reached=True, final_checkpoint="final.zip",
+                       timesteps_optimised=512, target_reached=True, final_checkpoint="final.zip",
                        final_vecnorm="final_vecnorm.pkl")
             if (d / "final.zip").is_file() and (d / "final_vecnorm.pkl").is_file():
                 rec.update(final_sha256=sha256_file(d / "final.zip"),
@@ -165,11 +165,24 @@ class SeedCompleteTest(unittest.TestCase):
             (d / "complete.json").write_text("{not json")
             self.assertFalse(self.gate(d))
 
+    def test_legacy_record_without_optimised_count_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self.make(d)
+            self.assertTrue(self.gate(d))
+            rec = json.loads((d / ELIGIBILITY_RECORD).read_text())
+            del rec["timesteps_optimised"]   # older wall-clock-cutoff record format
+            (d / ELIGIBILITY_RECORD).write_text(json.dumps(rec))
+            self.assertFalse(self.gate(d))
+            self.assertTrue(identity_problems(d / "final.zip", (0,), 16, 512))
+
     def test_gate_rejects_mismatched_identity_record(self):
         # Each real run_complete.json below disagrees with the run the notebook asks for.
         cases = [dict(seed=1), dict(n_envs=8), dict(target_timesteps=256),
                  dict(final_sha256="0" * 64), dict(final_vecnorm_sha256="0" * 64),
-                 dict(target_reached=False), dict(timesteps_done=100)]
+                 dict(target_reached=False), dict(timesteps_done=100),
+                 dict(timesteps_optimised=256), dict(timesteps_optimised=None),
+                 dict(timesteps_optimised=True), dict(timesteps_optimised=512.0)]
         for bad in cases:
             with tempfile.TemporaryDirectory() as t:
                 d = Path(t)

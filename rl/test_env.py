@@ -126,6 +126,18 @@ class QuadrupedEnvTest(unittest.TestCase):
         self.assertTrue(term)
         self.assertTrue(np.isfinite(obs).all() and np.isfinite(r))
 
+    def test_incoming_nonfinite_state_is_caught(self):
+        # qacc, actuator_force and xmat are recomputed by mj_step without a warning, so only
+        # a check of the state *before* the step can see NaN placed there.
+        for field in ("qacc", "actuator_force", "xmat"):
+            self.env.reset(seed=5)
+            self.env.step(np.zeros(8))
+            getattr(self.env.data, field).flat[0] = np.nan
+            obs, r, term, _, info = self.env.step(np.zeros(8))
+            self.assertFalse(info["finite"], field)
+            self.assertTrue(term, field)
+            self.assertTrue(np.isfinite(obs).all() and np.isfinite(r), field)
+
     def test_internal_reset_does_not_mask_nonfinite_step(self):
         self.env.reset(seed=5)
         for _ in range(3):
