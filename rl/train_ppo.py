@@ -15,6 +15,7 @@ Results describe the simulation only, not real servos.
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -34,6 +35,69 @@ PPO_KWARGS = dict(n_steps=256, batch_size=512, n_epochs=10, learning_rate=3e-4,
                   vf_coef=0.5, max_grad_norm=0.5)
 REGISTERED = dict(total_timesteps=3_000_000, n_envs=16, checkpoint_freq=100_000,
                   eval_episodes=20, eval_seed0=1000)
+
+
+COMPLETION_FILE = "run_complete.json"
+REGISTERED_SEEDS = (0, 1, 2)
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_completion(out, seed, n_envs, target, done, max_wall_seconds):
+    """Record of a finished training run and the identity of its final checkpoint."""
+    out = Path(out)
+    rec = dict(seed=seed, n_envs=n_envs, target_timesteps=target,
+               timesteps_done=done, target_reached=bool(done >= target),
+               max_wall_seconds=max_wall_seconds,
+               final_checkpoint="final.zip", final_sha256=_sha256(out / "final.zip"),
+               final_vecnorm="final_vecnorm.pkl",
+               final_vecnorm_sha256=_sha256(out / "final_vecnorm.pkl"))
+    (out / COMPLETION_FILE).write_text(json.dumps(rec, indent=2) + "\n")
+
+
+def eligibility(model_path):
+    """(eligible, reasons): is this the final checkpoint of a completed registered run?
+
+    The preregistration scores only the final checkpoint of a training seed; smoke,
+    wall-clock-limited and intermediate checkpoints are not scored.
+    """
+    model_path = Path(model_path)
+    rec_path = model_path.parent / COMPLETION_FILE
+    if not rec_path.is_file():
+        return False, [f"no {COMPLETION_FILE} next to the checkpoint (no completed run)"]
+    try:
+        rec = json.loads(rec_path.read_text())
+    except ValueError:
+        return False, [f"{COMPLETION_FILE} unreadable"]
+    why = []
+    if model_path.name != "final.zip" or rec.get("final_checkpoint") != "final.zip":
+        why.append("checkpoint is not the run's final.zip")
+    if rec.get("seed") not in REGISTERED_SEEDS:
+        why.append(f"seed {rec.get('seed')!r} is not a registered training seed")
+    if rec.get("n_envs") != REGISTERED["n_envs"]:
+        why.append(f"n_envs {rec.get('n_envs')!r} != registered {REGISTERED['n_envs']}")
+    if rec.get("target_timesteps") != REGISTERED["total_timesteps"]:
+        why.append(f"target {rec.get('target_timesteps')!r} timesteps != registered "
+                   f"{REGISTERED['total_timesteps']}")
+    done = rec.get("timesteps_done")
+    if not (rec.get("target_reached") and isinstance(done, int)
+            and done >= REGISTERED["total_timesteps"]):
+        why.append(f"training incomplete: {done!r} timesteps done")
+    try:
+        if _sha256(model_path) != rec.get("final_sha256"):
+            why.append("checkpoint hash does not match the recorded final checkpoint")
+        norm = model_path.parent / (model_path.stem + "_vecnorm.pkl")
+        if _sha256(norm) != rec.get("final_vecnorm_sha256"):
+            why.append("normalisation file hash does not match the recorded one")
+    except OSError as exc:
+        why.append(f"cannot hash checkpoint files: {exc}")
+    return not why, why
 
 
 def make_env(seed):
@@ -64,6 +128,7 @@ def train(args):
 
     out = Path(args.out)
     (out / "checkpoints").mkdir(parents=True, exist_ok=True)
+    (out / COMPLETION_FILE).unlink(missing_ok=True)  # stale record from an earlier run
     vec_cls = DummyVecEnv if args.n_envs == 1 else SubprocVecEnv
     venv = vec_cls([make_env(args.seed * 100 + i) for i in range(args.n_envs)])
     venv = VecNormalize(VecMonitor(venv), norm_obs=True, norm_reward=False, clip_obs=10.0)
@@ -137,6 +202,8 @@ def train(args):
              max_wall_seconds=args.max_wall_seconds,
              registered_total_timesteps=REGISTERED["total_timesteps"],
              ppo=dict(PPO_KWARGS, policy_kwargs="pi/vf [64,64] tanh")), indent=2) + "\n")
+    write_completion(out, args.seed, args.n_envs, args.total_timesteps,
+                     int(model.num_timesteps), args.max_wall_seconds)
     print(f"saved {out / 'final.zip'} after {model.num_timesteps} timesteps")
     venv.close()
 
@@ -269,6 +336,7 @@ def evaluate(args):
             frac_steps_saturated=sat / n, mean_feet_in_contact=feet / n))
     env.close()
 
+    eligible, reasons = eligibility(model_path)
     dist = [e["forward_distance_m"] for e in episodes]
     up = [e["time_upright_s"] for e in episodes]
     summary = dict(
@@ -281,7 +349,13 @@ def evaluate(args):
         lateral_displacement_m_mean=float(np.mean([e["lateral_displacement_m"] for e in episodes])),
         frac_steps_saturated_mean=float(np.mean([e["frac_steps_saturated"] for e in episodes])),
         mean_feet_in_contact=float(np.mean([e["mean_feet_in_contact"] for e in episodes])),
-        acceptance_if_registered=acceptance(episodes) if registered else None,
+        scoring_eligible=bool(eligible),
+        eligibility_reasons=reasons,
+        acceptance_if_registered=(acceptance(episodes) if registered and eligible
+                                  else None),
+        acceptance_note=None if registered and eligible else (
+            "NOT ELIGIBLE FOR ACCEPTANCE SCORING: " + ("; ".join(reasons) if not eligible
+            else "non-registered evaluation protocol") + ". Metrics are descriptive only."),
         note="simulation only; says nothing about real servo gait quality")
     (out / "eval.json").write_text(json.dumps(dict(summary=summary, episodes=episodes),
                                                indent=2) + "\n")
