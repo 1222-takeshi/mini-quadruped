@@ -21,13 +21,14 @@ implicitfast integrator).
 | evaluation | final checkpoint, 20 episodes, seeds 1000-1019, 500 steps, deterministic, saved normalisation | same |
 
 Environment: Python 3.12.3, mujoco 4.2.0, gymnasium 1.4.0, stable-baselines3
-2.9.2, torch 2.16.0 (CPU), numpy 2.6.0, imageio 2.39.0, in `rl/.venv` created
-from `rl/requirements.txt`. Commands:
+2.9.2, torch 2.16.0 (CPU), numpy 2.6.0, imageio 2.39.0, in a local virtual environment
+created from `rl/requirements.txt`. `PY` below is that environment's Python
+interpreter. Commands:
 
 ```
-rl/.venv/bin/python rl/train_ppo.py train --out OUT/run --seed 0 --n-envs 16 \
+$PY rl/train_ppo.py train --out OUT/run --seed 0 --n-envs 16 \
     --total-timesteps 300000 --checkpoint-freq 100000
-rl/.venv/bin/python rl/train_ppo.py eval --checkpoint OUT/run/final.zip --out OUT/eval
+$PY rl/train_ppo.py eval --checkpoint OUT/run/final.zip --out OUT/eval
 ```
 
 ## Training
