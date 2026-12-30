@@ -4,7 +4,7 @@
 
 > **Caution — Hole differences between CadQuery output and Fusion 360 exports.** In the current CadQuery ([`cad/make_parts.py`](../cad/make_parts.py)) STL/STEP output, the link pivot holes are absent, the deck holes have a 0.5 mm bottom, and the servo bracket pivot hole keeps a 2 mm front wall. Parts printed from the CadQuery output need these holes opened by drilling.
 >
-> The committed [Fusion 360 exports](../cad/fusion360/exports/) for `upper_link` and `lower_link` lack pivot holes in both STEP and STL. Drill the pivot holes after printing, just as with the CadQuery links. The deck, servo bracket, and spacer exports have through-holes. The current [Fusion 360 script](../cad/fusion360/MiniQuadruped/MiniQuadruped.py) cuts the link pivot holes, so re-exporting from it would include them.
+> The committed [Fusion 360 exports](../cad/fusion360/exports/) for `upper_link` and `lower_link` lack pivot holes in both STEP and STL. Drill the pivot holes after printing, just as with the CadQuery links. The servo bracket export is byte-identical to the canonical CadQuery STL, so its shaft hole is a blind hole with a 2.0 mm front wall remaining; drill or open the hole after printing, just as with the CadQuery output. The deck and spacer exports have through-holes. The current [Fusion 360 script](../cad/fusion360/MiniQuadruped/MiniQuadruped.py) cuts the link pivot holes, so re-exporting from it would include them. The script also cuts the servo bracket shaft hole through, so re-exporting the bracket from the script would produce a through-hole.
 
 ## Package overview
 
