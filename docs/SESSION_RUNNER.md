@@ -308,6 +308,42 @@ labels them in its `Notes:` section and marks mock-captured values
 commands back-to-back (the plan has no dwell), so on hardware the servo may not
 settle between steps; the real log's command gaps show how fast they went.
 
+## First Gait Tuning (`gait_tuning.json`)
+
+`session_plans/gait_tuning.json` is the first gait-tuning session. It assumes
+the robot already stands, so it comes **after** the earlier sessions:
+
+1. preflight (the three mandatory checks, also run first by every plan),
+2. arrival inspection (`session1_arrival_inspection.json`),
+3. bench (`servo_bench.json`),
+4. this plan (`gait_tuning.json`).
+
+It uses only existing firmware commands (`?`, `i`, `n`, `u`, `g`) and no
+firmware changes. Each stage sets `u 36 <duty> 0` (firmware-default stride,
+no turn; cycle stays at the default 1600 ms), starts gait with `g`, pauses for
+the operator to observe, then stops with `g` and returns to `n`:
+
+1. legs-in-air trot at duty 0.60,
+2. legs-in-air trot at duty 0.65,
+3. short floor trot at duty 0.60 with the operator supporting the frame by hand.
+
+Duties 0.60 and 0.65 are the values with recorded results in
+[DUTY_STUDY.md](DUTY_STUDY.md) and the stability tool (host kinematic margin
+and simulation only). Those results do not show that either duty walks, so the
+plan records observations only, with no numeric pass/fail criteria. Each stage
+captures three free-text `operator_note` fields: visible stability, veer
+direction, and any fall and its direction. The runner cannot send commands
+while a pause is open, so the pause text tells the operator to disconnect
+servo power on a stall, continuous buzz, Nano reset, or hot UBEC/battery.
+
+```sh
+# Rehearsal against MockNano (operator observations stay missing):
+python3 tools/session_runner.py session_plans/gait_tuning.json --dry-run --output-dir gait_tuning_rehearsal
+
+# Real session: the one command (both flags are required):
+python3 tools/session_runner.py session_plans/gait_tuning.json --port <port> --i-understand-real-hardware --output-dir gait_tuning
+```
+
 ## Tests
 
 Run the session runner test suite (dry-run end-to-end, real-hardware refusal
@@ -318,5 +354,6 @@ validation):
 python3 tools/test_session_runner.py
 python3 tools/test_session1_arrival_plan.py
 python3 tools/test_servo_bench_summary.py
+python3 tools/test_gait_tuning_plan.py
 python3 tools/test_profile_apply_captures.py
 ```
