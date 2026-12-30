@@ -73,17 +73,26 @@ def make_env(seed):
     return thunk
 
 
-def latest_checkpoint(ckpt_dir, below=None):
-    """Newest ckpt_<timesteps>.zip that has its normalisation file, or None.
+def checkpoint_candidates(ckpt_dir, below=None):
+    """ckpt_<timesteps>.zip files that have a normalisation file, newest first.
 
     below: only consider checkpoints with fewer timesteps than this."""
-    best = None
+    found = []
     for z in Path(ckpt_dir).glob("ckpt_*.zip"):
         n = z.stem.split("_")[1]
         if n.isdigit() and (below is None or int(n) < below) and z.with_name(z.stem + "_vecnorm.pkl").exists():
-            if best is None or int(n) > best[0]:
-                best = (int(n), z)
-    return best[1] if best else None
+            found.append((int(n), z))
+    return [z for _, z in sorted(found, reverse=True)]
+
+
+def latest_checkpoint(ckpt_dir, below=None):
+    """Newest ckpt_<timesteps>.zip that has its normalisation file, or None."""
+    c = checkpoint_candidates(ckpt_dir, below)
+    return c[0] if c else None
+
+
+class ResumeError(RuntimeError):
+    """Resume cannot proceed safely (seed provenance mismatch or no loadable pair)."""
 
 
 def train(args):
@@ -110,14 +119,39 @@ def train(args):
         # A checkpoint pair is saved before that rollout's optimiser update, so one at or
         # above the target is never used as the final model: resume from the newest one
         # below the target and train to the target through the normal path.
-        resumed = latest_checkpoint(out / "checkpoints", below=args.total_timesteps)
+        candidates = checkpoint_candidates(out / "checkpoints", below=args.total_timesteps)
+        skipped = []
+        for cand in candidates:
+            norm_file = cand.with_name(cand.stem + "_vecnorm.pkl")
+            try:
+                # Weights, optimiser state, normalisation statistics and timestep count.
+                # Env and RNG state are not restored.
+                cand_venv = VecNormalize.load(str(norm_file), venv.venv)
+                cand_model = PPO.load(cand, env=cand_venv, device="cpu")
+            except Exception as exc:  # truncated/corrupt pickle or zip: try the next pair
+                skipped.append(f"{cand.name}: {type(exc).__name__}: {exc}")
+                print(f"WARNING: unusable checkpoint pair {cand.name} ({type(exc).__name__}); "
+                      "trying an older one", flush=True)
+                continue
+            if cand_model.seed != args.seed:
+                venv.close()
+                raise ResumeError(
+                    f"seed provenance mismatch: {cand} was trained with seed {cand_model.seed!r} "
+                    f"but --seed {args.seed} was requested. Refusing to resume or publish finals "
+                    f"for seed {args.seed} from another seed's weights. Use the matching --seed, "
+                    f"or point --out at a different directory.")
+            venv, model, resumed = cand_venv, cand_model, cand
+            venv.training = True
+            break
+        if resumed is None and candidates:
+            venv.close()
+            raise ResumeError(
+                f"no loadable checkpoint/normalizer pair in {out / 'checkpoints'}; tried:\n  "
+                + "\n  ".join(skipped)
+                + f"\nRecovery: delete the corrupt files listed above (or the whole "
+                  f"{out / 'checkpoints'} directory to restart seed {args.seed} from scratch) "
+                  "and rerun with --resume.")
     if resumed is not None:
-        # Continue from the newest checkpoint: weights, optimiser state, normalisation
-        # statistics and timestep count. Env and RNG state are not restored.
-        venv = VecNormalize.load(str(resumed.with_name(resumed.stem + "_vecnorm.pkl")),
-                                 venv.venv)
-        venv.training = True
-        model = PPO.load(resumed, env=venv, device="cpu")
         print(f"resuming from {resumed} at {model.num_timesteps} timesteps", flush=True)
     else:
         model = PPO("MlpPolicy", venv, seed=args.seed, device="cpu", verbose=0, **kwargs)

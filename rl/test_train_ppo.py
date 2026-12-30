@@ -229,6 +229,51 @@ class DisconnectResumeTest(unittest.TestCase):
             for n, b in before.items():
                 self.assertEqual((out / n).read_bytes(), b, n)
 
+    def _train_smoke(self, out, seed=0):
+        base = ["train", "--out", str(out), "--n-envs", "1", "--checkpoint-freq", "256",
+                "--total-timesteps", "512", "--seed", str(seed)]
+        tp.main(base)
+        for n in ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json"):
+            (out / n).unlink()
+        return base
+
+    def test_resume_rejects_cross_seed_checkpoint(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = self._train_smoke(out, seed=0)
+            args = base[:-1] + ["1", "--resume"]  # same dir, requested seed 1
+            with self.assertRaisesRegex(tp.ResumeError, "seed provenance mismatch"):
+                tp.main(args)
+            self.assertFalse((out / "final.zip").exists())
+            self.assertFalse((out / "complete.json").exists())
+            self.assertFalse((out / "run_complete.json").exists())
+
+    def test_resume_falls_back_past_truncated_normalizer(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = self._train_smoke(out)
+            ck = out / "checkpoints"
+            self.assertTrue((ck / "ckpt_256_vecnorm.pkl").exists())
+            # Newest usable pair below the target is ckpt_256; truncate its normalizer and
+            # add an older good pair so there is something to fall back to.
+            import shutil
+            for suffix in (".zip", "_vecnorm.pkl"):
+                shutil.copy(ck / f"ckpt_256{suffix}", ck / f"ckpt_128{suffix}")
+            norm = ck / "ckpt_256_vecnorm.pkl"
+            norm.write_bytes(norm.read_bytes()[:20])
+            tp.main(base + ["--resume"])
+            self.assertTrue(seed_complete(out, 512, 0, 1))
+
+    def test_resume_fails_clearly_when_no_pair_loads(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = self._train_smoke(out)
+            norm = out / "checkpoints" / "ckpt_256_vecnorm.pkl"
+            norm.write_bytes(norm.read_bytes()[:20])
+            with self.assertRaisesRegex(tp.ResumeError, "Recovery:"):
+                tp.main(base + ["--resume"])
+            self.assertFalse((out / "final.zip").exists())
+
     def test_latest_checkpoint_below(self):
         with tempfile.TemporaryDirectory() as t:
             c = Path(t)
