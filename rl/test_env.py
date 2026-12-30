@@ -85,6 +85,44 @@ class QuadrupedEnvTest(unittest.TestCase):
             self.assertAlmostEqual(hip[2] - tip[2], 0.095, delta=2e-4)
             self.assertAlmostEqual(tip[0] - hip[0], 0.0, delta=2e-4)
 
+    def _one_step_reward(self, fall):
+        env = qe.QuadrupedEnv()
+        self.addCleanup(env.close)
+        env.reset(seed=4)
+        old = qe.FALL_TILT_DEG
+        qe.FALL_TILT_DEG = -1.0 if fall else old   # any tilt counts as a fall
+        try:
+            _, r, term, _, _ = env.step(np.zeros(8))
+        finally:
+            qe.FALL_TILT_DEG = old
+        return r, term
+
+    def test_alive_bonus_not_awarded_on_fall_step(self):
+        r_ok, term_ok = self._one_step_reward(False)
+        r_fall, term_fall = self._one_step_reward(True)
+        self.assertFalse(term_ok)
+        self.assertTrue(term_fall)
+        # Same physics and action: the fall step loses the alive bonus and takes the penalty.
+        self.assertAlmostEqual(r_ok - r_fall, qe.W_ALIVE + qe.W_FALL, places=9)
+
+    def test_finite_check_covers_simulator_state(self):
+        self.env.reset(seed=5)
+        _, _, _, _, info = self.env.step(np.zeros(8))
+        self.assertTrue(info["finite"])
+        real = qe.mujoco.mj_step
+
+        def bad_step(model, data):
+            real(model, data)
+            data.qacc[0] = np.nan      # not part of the observation or the reward
+        qe.mujoco.mj_step = bad_step
+        try:
+            obs, r, term, _, info = self.env.step(np.zeros(8))
+        finally:
+            qe.mujoco.mj_step = real
+        self.assertFalse(info["finite"])
+        self.assertTrue(term)
+        self.assertTrue(np.isfinite(obs).all() and np.isfinite(r))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,7 +15,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from rl.completion import seed_complete, write_record
+from rl.completion import ELIGIBILITY_RECORD, seed_complete, write_record
 
 try:
     from rl import train_ppo as tp
@@ -58,6 +58,47 @@ class EvalGuardTest(unittest.TestCase):
         self.assertFalse((b / "stochastic_eval.json").exists())
         self.assertEqual(sorted(p.name for p in b.iterdir()), ["eval.json"])
 
+    def test_smoke_run_not_eligible_and_not_scored(self):
+        out = self.registered("elig")
+        # registered protocol args are not used here (2 episodes), so also check directly
+        ok, why = tp.eligibility(self.ckpt)
+        self.assertFalse(ok)
+        self.assertTrue(any("incomplete" in w or "target" in w for w in why))
+        d = json.loads((out / "eval.json").read_text())["summary"]
+        self.assertFalse(d["scoring_eligible"])
+        self.assertIsNone(d["acceptance_if_registered"])
+        self.assertIn("NOT ELIGIBLE", d["acceptance_note"])
+        self.assertIn("forward_distance_m", d)   # descriptive metrics still reported
+
+    def test_registered_protocol_smoke_run_still_not_scored(self):
+        out = self.root / "reg"
+        tp.main(["eval", "--checkpoint", self.ckpt, "--out", str(out), "--no-video"])
+        d = json.loads((out / "eval.json").read_text())["summary"]
+        self.assertTrue(d["registered_protocol"])
+        self.assertFalse(d["scoring_eligible"])
+        self.assertIsNone(d["acceptance_if_registered"])
+
+    def test_eligibility_requires_record_and_matching_final(self):
+        import shutil
+        run = self.root / "fake"
+        shutil.copytree(self.root / "run", run)
+        final = run / "final.zip"
+        (run / tp.COMPLETION_FILE).unlink()
+        self.assertFalse(tp.eligibility(final)[0])           # no record
+        reg = tp.REGISTERED
+        tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
+                            reg["total_timesteps"], 0.0)
+        self.assertEqual(tp.eligibility(final), (True, []))  # complete record
+        self.assertFalse(tp.eligibility(run / "checkpoints" / "ckpt_256.zip")[0])
+        tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
+                            reg["total_timesteps"] - 1, 10.0)  # wall-clock stop
+        self.assertFalse(tp.eligibility(final)[0])
+        tp.write_completion(run, 0, reg["n_envs"], reg["total_timesteps"],
+                            reg["total_timesteps"], 0.0)
+        with open(final, "ab") as f:                          # checkpoint altered
+            f.write(b"x")
+        self.assertFalse(tp.eligibility(final)[0])
+
     def test_stochastic_output(self):
         out = self.root / "s"
         tp.main(["eval", "--checkpoint", self.ckpt, "--out", str(out), "--stochastic",
@@ -77,6 +118,7 @@ class SeedCompleteTest(unittest.TestCase):
         for n in files:
             (d / n).write_bytes(b"x")
         if record:
+            (d / ELIGIBILITY_RECORD).write_text("{}")  # identity record (content: eval)
             write_record(d, *record)
 
     def test_requires_full_set(self):
@@ -88,6 +130,8 @@ class SeedCompleteTest(unittest.TestCase):
             self.make(d, files=("final.zip", "final_vecnorm.pkl"), record=None)
             self.assertFalse(seed_complete(d, 512))
             write_record(d, 512, 512)
+            self.assertFalse(seed_complete(d, 512))  # no run_complete.json: not eligible
+            (d / ELIGIBILITY_RECORD).write_text("{}")
             self.assertTrue(seed_complete(d, 512))
             (d / "final_vecnorm.pkl").unlink()
             self.assertFalse(seed_complete(d, 512))
@@ -118,7 +162,7 @@ class DisconnectResumeTest(unittest.TestCase):
             base = ["train", "--out", str(out), "--n-envs", "1", "--checkpoint-freq", "256"]
             tp.main(base + ["--total-timesteps", "512"])
             # Simulate the disconnect: the ckpt_512 pair was saved, finals never published.
-            for n in ("final.zip", "final_vecnorm.pkl", "complete.json"):
+            for n in ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json"):
                 (out / n).unlink()
             self.assertTrue((out / "checkpoints" / "ckpt_512.zip").exists())
             self.assertFalse(seed_complete(out, 512))
@@ -131,9 +175,15 @@ class DisconnectResumeTest(unittest.TestCase):
             # the checkpoint pair.
             self.assertNotEqual((out / "final.zip").read_bytes(), ckpt_before)
             # Rerun on a complete seed is a no-op.
+            self.assertTrue((out / "run_complete.json").is_file())
+            self.assertEqual(tp.eligibility(out / "final.zip")[0], False)  # smoke budget
+            self.assertEqual(json.loads((out / "run_complete.json").read_text())
+                             ["timesteps_done"], rec["timesteps_done"])
             stamp = (out / "complete.json").stat().st_mtime_ns
+            ide = (out / "run_complete.json").stat().st_mtime_ns
             tp.main(base + ["--total-timesteps", "512", "--resume"])
             self.assertEqual((out / "complete.json").stat().st_mtime_ns, stamp)
+            self.assertEqual((out / "run_complete.json").stat().st_mtime_ns, ide)
 
     def test_latest_checkpoint_below(self):
         with tempfile.TemporaryDirectory() as t:
