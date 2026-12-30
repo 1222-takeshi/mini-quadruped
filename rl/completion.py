@@ -209,12 +209,33 @@ def clear_artifacts(seed_dir):
         (d / n).unlink(missing_ok=True)
 
 
+def publication_consistent(seed_dir):
+    """True if seed_dir already holds a complete, internally consistent publication.
+
+    Same validation as seed_complete(), with seed, n_envs and target taken from the publication's
+    own eligibility record (so a publication finished for an earlier target still counts)."""
+    d = Path(seed_dir)
+    rec = _load_json(d / ELIGIBILITY_RECORD) if (d / ELIGIBILITY_RECORD).is_file() else None
+    if rec is None:
+        return False
+    seed, n_envs, target = rec.get("seed"), rec.get("n_envs"), rec.get("target_timesteps")
+    if not (_is_int(seed) and _is_int(n_envs) and _is_int(target)):
+        return False
+    return seed_complete(d, target, seed, n_envs)
+
+
 def stage_artifacts(seed_dir):
     """Move any published final set aside (not deleted) so a failed run can restore it.
 
     Returns the staging directory, or None if there was nothing to stage."""
     d = Path(seed_dir)
     stage = d / ".staged_final"
+    if stage.exists() and publication_consistent(d):
+        # The current publication is complete and consistent, so the stage is older than it:
+        # restoring would roll files back and leave a mixed set. Keep the publication.
+        shutil.rmtree(stage)
+        print(f"discarded stale staging directory {stage}; current publication is complete",
+              flush=True)
     if stage.exists():
         # Left by a killed run or a failed rollback: it may hold the only copies of a completed
         # seed. Never delete it; put its files back (overwriting same-named files, removing
