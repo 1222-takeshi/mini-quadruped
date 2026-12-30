@@ -27,6 +27,8 @@ os.environ.setdefault("MUJOCO_GL", "egl")  # headless; must precede the mujoco i
 
 import numpy as np  # noqa: E402
 
+from rl.completion import (ELIGIBILITY_RECORD as COMPLETION_FILE, clear_artifacts,
+                           seed_complete, write_record)  # noqa: E402
 from rl.quadruped_env import CONTROL_DT, QuadrupedEnv  # noqa: E402
 
 # Registered hyperparameters (docs/RL_GAIT_PREREGISTRATION.md).
@@ -37,7 +39,6 @@ REGISTERED = dict(total_timesteps=3_000_000, n_envs=16, checkpoint_freq=100_000,
                   eval_episodes=20, eval_seed0=1000)
 
 
-COMPLETION_FILE = "run_complete.json"
 REGISTERED_SEEDS = (0, 1, 2)
 
 
@@ -108,12 +109,14 @@ def make_env(seed):
     return thunk
 
 
-def latest_checkpoint(ckpt_dir):
-    """Newest ckpt_<timesteps>.zip that has its normalisation file, or None."""
+def latest_checkpoint(ckpt_dir, below=None):
+    """Newest ckpt_<timesteps>.zip that has its normalisation file, or None.
+
+    below: only consider checkpoints with fewer timesteps than this."""
     best = None
     for z in Path(ckpt_dir).glob("ckpt_*.zip"):
         n = z.stem.split("_")[1]
-        if n.isdigit() and z.with_name(z.stem + "_vecnorm.pkl").exists():
+        if n.isdigit() and (below is None or int(n) < below) and z.with_name(z.stem + "_vecnorm.pkl").exists():
             if best is None or int(n) > best[0]:
                 best = (int(n), z)
     return best[1] if best else None
@@ -128,7 +131,6 @@ def train(args):
 
     out = Path(args.out)
     (out / "checkpoints").mkdir(parents=True, exist_ok=True)
-    (out / COMPLETION_FILE).unlink(missing_ok=True)  # stale record from an earlier run
     vec_cls = DummyVecEnv if args.n_envs == 1 else SubprocVecEnv
     venv = vec_cls([make_env(args.seed * 100 + i) for i in range(args.n_envs)])
     venv = VecNormalize(VecMonitor(venv), norm_obs=True, norm_reward=False, clip_obs=10.0)
@@ -137,7 +139,15 @@ def train(args):
                                    activation_fn=torch.nn.Tanh)
     resumed = None
     if args.resume:
-        resumed = latest_checkpoint(out / "checkpoints")
+        if seed_complete(out, args.total_timesteps):
+            print(f"{out} already complete (final artifacts and complete.json); nothing to do")
+            venv.close()
+            return
+        # A checkpoint pair is saved before that rollout's optimiser update, so one at or
+        # above the target is never used as the final model: resume from the newest one
+        # below the target and train to the target through the normal path.
+        resumed = latest_checkpoint(out / "checkpoints", below=args.total_timesteps)
+    clear_artifacts(out)  # drop any partial final set; republished below, record last
     if resumed is not None:
         # Continue from the newest checkpoint: weights, optimiser state, normalisation
         # statistics and timestep count. Env and RNG state are not restored.
@@ -152,6 +162,7 @@ def train(args):
     remaining = args.total_timesteps - done0
     if remaining <= 0:
         print(f"already at {done0} >= {args.total_timesteps} timesteps; nothing to train")
+        venv.close()
         return
 
     start = time.time()
@@ -204,6 +215,10 @@ def train(args):
              ppo=dict(PPO_KWARGS, policy_kwargs="pi/vf [64,64] tanh")), indent=2) + "\n")
     write_completion(out, args.seed, args.n_envs, args.total_timesteps,
                      int(model.num_timesteps), args.max_wall_seconds)
+    if model.num_timesteps >= args.total_timesteps:
+        write_record(out, model.num_timesteps, args.total_timesteps)  # last
+    else:
+        print("target budget not reached: no completion record written")
     print(f"saved {out / 'final.zip'} after {model.num_timesteps} timesteps")
     venv.close()
 

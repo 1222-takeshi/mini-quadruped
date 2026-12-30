@@ -292,8 +292,10 @@ registered above.
 ### Confirmation (smoke check, not a study result)
 
 These numbers only check that the amended setup runs and that the stand-still
-fix carries through. They are not results of the study, were not evaluated
-against the acceptance criteria, and count for nothing toward them.
+fix carries through. They are descriptive only: they are not results of the
+study and count for nothing toward the acceptance criteria. Acceptance scoring
+is reserved for eligible study finals (the registered seeds trained at the
+registered budget).
 
 - `rl/diag_stand.py` rerun on the amended code: Euler 23.29 rad/s, 100%
   saturated, |x| 5.259 m, 30.0 deg tilt, 3/5 fell (unchanged from above);
@@ -310,9 +312,8 @@ against the acceptance criteria, and count for nothing toward them.
   mean time upright 0.57 s (min 0.52 s), mean forward distance +0.104 m (min
   0.092, max 0.116; this is a lunge before the fall, not walking), mean
   lateral displacement 0.007 m, actuator saturated on 5.9% of steps (was
-  100%), mean 2.41 feet in contact. The registered check fails the upright and
-  forward criteria (finite and heading pass), as expected for a 20k-step
-  policy; that is not a result.
+  100%), mean 2.41 feet in contact. These are descriptive statistics of a
+  20k-step smoke policy; no criterion is scored against them.
 - Observation, not investigated: the deterministic evaluation policy falls
   within about 0.5 s, while stochastic training episodes last about 446 steps on
   average. Time upright is shorter than in the Euler smoke run (5.66 s),

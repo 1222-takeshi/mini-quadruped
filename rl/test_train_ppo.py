@@ -15,6 +15,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from rl.completion import ELIGIBILITY_RECORD, seed_complete, write_record
+
 try:
     from rl import train_ppo as tp
     import stable_baselines3  # noqa: F401
@@ -107,6 +109,91 @@ class EvalGuardTest(unittest.TestCase):
         self.assertEqual(d["sampling_seeds"], [0, 1])
         self.assertEqual(len(d["per_sampling_seed"]), 2)
         self.assertIn("mean_steps", d["mean_over_sampling_seeds"])
+
+
+class SeedCompleteTest(unittest.TestCase):
+    """Completion logic and the notebook skip/evaluate gate (stdlib only)."""
+
+    def make(self, d, files=("final.zip", "final_vecnorm.pkl"), record=(512, 512)):
+        for n in files:
+            (d / n).write_bytes(b"x")
+        if record:
+            (d / ELIGIBILITY_RECORD).write_text("{}")  # identity record (content: eval)
+            write_record(d, *record)
+
+    def test_requires_full_set(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self.assertFalse(seed_complete(d, 512))
+            self.make(d, files=("final.zip",), record=None)  # old notebook's "done"
+            self.assertFalse(seed_complete(d, 512))
+            self.make(d, files=("final.zip", "final_vecnorm.pkl"), record=None)
+            self.assertFalse(seed_complete(d, 512))
+            write_record(d, 512, 512)
+            self.assertFalse(seed_complete(d, 512))  # no run_complete.json: not eligible
+            (d / ELIGIBILITY_RECORD).write_text("{}")
+            self.assertTrue(seed_complete(d, 512))
+            (d / "final_vecnorm.pkl").unlink()
+            self.assertFalse(seed_complete(d, 512))
+
+    def test_record_must_reach_target(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self.make(d, record=(256, 512))
+            self.assertFalse(seed_complete(d, 512))
+            self.make(d, record=(512, 512))
+            self.assertFalse(seed_complete(d, 1024))  # different budget
+            (d / "complete.json").write_text("{not json")
+            self.assertFalse(seed_complete(d, 512))
+
+    def test_notebook_uses_gate(self):
+        nb = json.loads((Path(__file__).parent / "colab_rl_gait.ipynb").read_text())
+        src = "\n".join("".join(c["source"]) for c in nb["cells"])
+        self.assertNotIn("os.path.exists(f'{OUT}/seed{SEED}/final.zip')", src)
+        self.assertIn("from rl.completion import seed_complete", src)
+        self.assertGreaterEqual(src.count("seed_complete(f'{OUT}/seed{SEED}', 3000000)"), 3)
+
+
+@unittest.skipIf(tp is None, "stable-baselines3/mujoco not installed")
+class DisconnectResumeTest(unittest.TestCase):
+    def test_checkpoint_at_target_without_finals_completes(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t) / "seed0"
+            base = ["train", "--out", str(out), "--n-envs", "1", "--checkpoint-freq", "256"]
+            tp.main(base + ["--total-timesteps", "512"])
+            # Simulate the disconnect: the ckpt_512 pair was saved, finals never published.
+            for n in ("final.zip", "final_vecnorm.pkl", "complete.json", "run_complete.json"):
+                (out / n).unlink()
+            self.assertTrue((out / "checkpoints" / "ckpt_512.zip").exists())
+            self.assertFalse(seed_complete(out, 512))
+            ckpt_before = (out / "checkpoints" / "ckpt_512.zip").read_bytes()
+            tp.main(base + ["--total-timesteps", "512", "--resume"])
+            self.assertTrue(seed_complete(out, 512))
+            rec = json.loads((out / "complete.json").read_text())
+            self.assertGreaterEqual(rec["timesteps_done"], 512)
+            # Published by training (from ckpt_256 + the final update), not by renaming
+            # the checkpoint pair.
+            self.assertNotEqual((out / "final.zip").read_bytes(), ckpt_before)
+            # Rerun on a complete seed is a no-op.
+            self.assertTrue((out / "run_complete.json").is_file())
+            self.assertEqual(tp.eligibility(out / "final.zip")[0], False)  # smoke budget
+            self.assertEqual(json.loads((out / "run_complete.json").read_text())
+                             ["timesteps_done"], rec["timesteps_done"])
+            stamp = (out / "complete.json").stat().st_mtime_ns
+            ide = (out / "run_complete.json").stat().st_mtime_ns
+            tp.main(base + ["--total-timesteps", "512", "--resume"])
+            self.assertEqual((out / "complete.json").stat().st_mtime_ns, stamp)
+            self.assertEqual((out / "run_complete.json").stat().st_mtime_ns, ide)
+
+    def test_latest_checkpoint_below(self):
+        with tempfile.TemporaryDirectory() as t:
+            c = Path(t)
+            for n in (256, 512):
+                (c / f"ckpt_{n}.zip").write_bytes(b"x")
+                (c / f"ckpt_{n}_vecnorm.pkl").write_bytes(b"x")
+            self.assertEqual(tp.latest_checkpoint(c).name, "ckpt_512.zip")
+            self.assertEqual(tp.latest_checkpoint(c, below=512).name, "ckpt_256.zip")
+            self.assertIsNone(tp.latest_checkpoint(c, below=256))
 
 
 if __name__ == "__main__":
