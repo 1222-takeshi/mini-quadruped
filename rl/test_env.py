@@ -59,6 +59,13 @@ class QuadrupedEnvTest(unittest.TestCase):
             self.assertTrue(np.isfinite(r))
         self.assertGreater(info["n_feet"], 1)
 
+    def test_default_integrator_is_implicitfast_and_euler_selectable(self):
+        import mujoco
+        self.assertEqual(self.env.model.opt.integrator, mujoco.mjtIntegrator.mjINT_IMPLICITFAST)
+        eul = qe.QuadrupedEnv(integrator="euler")
+        self.addCleanup(eul.close)
+        self.assertEqual(eul.model.opt.integrator, mujoco.mjtIntegrator.mjINT_EULER)
+
     def test_truncates_at_episode_length(self):
         env = qe.QuadrupedEnv(episode_steps=5)
         self.addCleanup(env.close)
