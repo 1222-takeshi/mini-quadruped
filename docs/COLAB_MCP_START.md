@@ -20,8 +20,9 @@ an agent driving it through the Colab MCP server. Related:
 
 ## Procedure
 
-1. **User (manual):** open the Drive notebook
-   `AI成果物/rl-gait-study1/colab_rl_gait.ipynb` in Colab with a GPU runtime
+1. **User (manual):** open the Google Drive notebook
+   "colab_rl_gait.ipynb" (in the Drive folder "AI成果物", subfolder
+   "rl-gait-study1") in Colab with a GPU runtime
    selected (Runtime > Change runtime type), and leave the tab open.
 2. **Agent:** call `open_colab_browser_connection` and confirm it returns
    `true`.
