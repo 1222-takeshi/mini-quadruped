@@ -84,8 +84,12 @@ def hold_stats(jsonl_path, hold_steps=HOLD_STEPS):
             "gait_steps": gait, "gait_saturated": gait_sat}
 
 
-def probe(steps=HOLD_STEPS):
-    """Replay the hold with the runner's setup; return per-joint extremes."""
+def probe(steps=HOLD_STEPS, integrator=None):
+    """Replay the hold with the runner's setup; return per-joint extremes.
+
+    When ``integrator`` is given (e.g. ``"euler"`` or ``"implicitfast"``),
+    overrides ``model.opt.integrator`` after loading the MJCF.
+    """
     import mujoco
     import numpy as np
     from mujoco_feasibility import HIP_ZERO, KNEE_ZERO, LEGS, host_trajectory
@@ -93,6 +97,8 @@ def probe(steps=HOLD_STEPS):
     _, rows = host_trajectory()
     target = np.radians(np.array(rows[0][:8]) - np.array([HIP_ZERO, KNEE_ZERO] * 4))
     model = mujoco.MjModel.from_xml_path(str(MJCF))
+    if integrator is not None:
+        model.opt.integrator = getattr(mujoco.mjtIntegrator, f"mjINT_{integrator.upper()}")
     data = mujoco.MjData(model)
     names = [f"{leg}_{j}" for leg in LEGS for j in ("hip", "knee")]
     qadr = [model.joint(n).qposadr[0] for n in names]
@@ -157,6 +163,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--hold-stats", type=Path, nargs="+", metavar="JSONL")
     ap.add_argument("--probe", action="store_true")
+    ap.add_argument("--integrator", choices=("euler", "implicitfast"), default=None,
+                    help="Override the MJCF integrator during --probe.")
     args = ap.parse_args(argv)
 
     for name, kp, kv, cap in actuator_gains()[:1]:
@@ -173,7 +181,7 @@ def main(argv=None):
               f"gait {s['gait_saturated']}/{s['gait_steps']}")
     if args.probe:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        r = probe()
+        r = probe(integrator=args.integrator)
         print(f"probe: {r['saturated_steps']}/{r['steps']} hold steps saturated")
         print("joint        max|e| rad  max|qd| rad/s  max kp*e N.m  max kv*qd N.m  qd sign flips")
         for i, n in enumerate(r["names"]):

@@ -52,6 +52,18 @@ floor with no compliance, and the 0.177 N m limit. A run with the force limit
 removed went numerically unstable, so no comparison is available. The data does
 not show whether the gait would work on hardware.
 
+> **Update (2027-01-02):** The open question of why the recorded run ended
+> upside down is answered in the
+> [2027-01-02 addendum to TROT_DIAGNOSIS.md](TROT_DIAGNOSIS.md#addendum-2027-01-02-integrator-switch-from-euler-to-implicitfast):
+> MuJoCo's default explicit Euler integrator was numerically unstable on the
+> assumed velocity damping term at the light knees, driving velocity chatter
+> and actuator saturation. `tools/make_mjcf.py` now defaults to
+> `integrator="implicitfast"`, and `simulation/mujoco_feasibility_result.json`
+> has been regenerated for that default (archived with its time series in
+> `simulation/integrator_study/`). The original Euler summary tabulated above
+> remains unchanged in `simulation/clamp_study/default.json` and
+> `simulation/clearance_study/default.json`.
+
 ### What is assumed, not measured
 
 - Actuator gains (kp 1.0 N m/rad, kv 0.03 N m s/rad) were chosen to keep the

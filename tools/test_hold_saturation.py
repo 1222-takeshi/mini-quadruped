@@ -62,13 +62,20 @@ class HoldStatsTests(unittest.TestCase):
                              "gait_steps": 2, "gait_saturated": 1})
 
     def test_older_default_summary_hold_fraction(self):
-        # mujoco_feasibility_result.json is byte-identical to the clamp and
-        # clearance default summaries, so their traces give its hold fraction.
-        res = (ROOT / "simulation/mujoco_feasibility_result.json").read_bytes()
+        # The pre-fix Euler default summary is preserved byte-identically in
+        # clamp_study and clearance_study, whose traces give its hold fraction.
+        clamp_res = (ROOT / "simulation/clamp_study/default.json").read_bytes()
         for study in ("clamp_study", "clearance_study"):
-            self.assertEqual(res, (ROOT / "simulation" / study / "default.json").read_bytes())
+            self.assertEqual(clamp_res, (ROOT / "simulation" / study / "default.json").read_bytes())
             s = hs.hold_stats(ROOT / "simulation" / study / "default.jsonl")
             self.assertEqual((s["hold_saturated"], s["hold_steps"]), (4, 1000))
+
+    def test_current_default_summary_matches_integrator_study(self):
+        res = (ROOT / "simulation/mujoco_feasibility_result.json").read_bytes()
+        self.assertEqual(res, (ROOT / "simulation/integrator_study/implicitfast.json").read_bytes())
+        s = hs.hold_stats(ROOT / "simulation/integrator_study/implicitfast.jsonl")
+        self.assertEqual((s["hold_saturated"], s["hold_steps"], s["gait_saturated"], s["gait_steps"]),
+                         (0, 1000, 0, 16000))
 
     def test_committed_runs(self):
         plane = hs.hold_stats(ROOT / "simulation/foot_plane_fix/default.jsonl")
@@ -80,8 +87,18 @@ class HoldStatsTests(unittest.TestCase):
 
 @unittest.skipIf(mujoco is None or shutil.which("g++") is None, "MuJoCo or g++ missing")
 class ProbeTests(unittest.TestCase):
-    def test_probe_short_hold(self):
-        r = hs.probe(steps=50)
+    def test_probe_default_implicitfast_has_no_hold_saturation(self):
+        r = hs.probe(steps=200)
+        self.assertEqual(r["steps"], 200)
+        self.assertEqual(len(r["names"]), 8)
+        self.assertEqual(r["saturated_steps"], 0)
+        self.assertEqual(r["saturated_actuator_steps"],
+                         {"velocity_only": 0, "position_only": 0,
+                          "both_alone": 0, "combination": 0})
+        self.assertLess(r["max_force_mismatch_nm"], 1e-9)
+
+    def test_probe_short_hold_euler(self):
+        r = hs.probe(steps=50, integrator="euler")
         self.assertEqual(r["steps"], 50)
         self.assertEqual(len(r["names"]), 8)
         self.assertEqual(r["saturated_steps"], 44)  # steps 6..49 (first saturated step is 6)
@@ -89,17 +106,17 @@ class ProbeTests(unittest.TestCase):
     def test_sampled_state_produced_the_force(self):
         # Error and velocity must be the pre-step state that mj_step used to
         # compute the force; post-step sampling gives a mismatch of order 1e-2.
-        r = hs.probe(steps=200)
+        r = hs.probe(steps=200, integrator="euler")
         self.assertLess(r["max_force_mismatch_nm"], 1e-9)
 
-    def test_short_hold_classification_counts(self):
-        r = hs.probe(steps=50)
+    def test_short_hold_classification_counts_euler(self):
+        r = hs.probe(steps=50, integrator="euler")
         self.assertEqual(r["saturated_actuator_steps"],
                          {"velocity_only": 181, "position_only": 0,
                           "both_alone": 0, "combination": 0})
 
-    def test_full_hold_classification_counts(self):
-        r = hs.probe()
+    def test_full_hold_classification_counts_euler(self):
+        r = hs.probe(integrator="euler")
         self.assertEqual(r["saturated_steps"], 994)
         self.assertEqual(r["saturated_actuator_steps"],
                          {"velocity_only": 4100, "position_only": 0,

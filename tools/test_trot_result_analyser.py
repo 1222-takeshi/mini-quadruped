@@ -15,7 +15,9 @@ import unittest
 
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parent
-RECORDED_RESULT = REPO_ROOT / "simulation" / "mujoco_feasibility_result.json"
+# Pre-fix Euler baseline analyzed in docs/TROT_DIAGNOSIS.md Section 3.
+RECORDED_RESULT = REPO_ROOT / "simulation" / "clamp_study" / "default.json"
+CURRENT_DEFAULT_RESULT = REPO_ROOT / "simulation" / "mujoco_feasibility_result.json"
 TOOL_PATH = TOOLS_DIR / "trot_result_analyser.py"
 
 sys.path.insert(0, str(TOOLS_DIR))
@@ -166,6 +168,16 @@ class RecordedResultTest(unittest.TestCase):
         self.assertEqual(run_json.returncode, 0, run_json.stderr)
         parsed = json.loads(run_json.stdout)
         self.assertEqual(parsed, self.report)
+
+    def test_current_default_implicitfast_result_analyses_cleanly(self):
+        report = analyser.analyse_result_file(CURRENT_DEFAULT_RESULT)
+        self.assertTrue(report["accounting"]["completed_matches_requested"])
+        self.assertEqual(
+            report["derived_counts"]["actuator_saturation"]["saturated_steps_approximate"]["approximate_count"],
+            0,
+        )
+        self.assertAlmostEqual(report["endpoints"]["final_tilt_deg"], 1.3767627066297288, places=6)
+        self.assertGreater(report["endpoints"]["displacement_xy_m"][0], 0.21)
 
 
 class SyntheticVariantsTest(unittest.TestCase):
