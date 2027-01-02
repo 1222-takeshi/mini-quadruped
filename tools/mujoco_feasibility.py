@@ -9,6 +9,7 @@ From the repository root (needs the `mujoco` and `numpy` packages and g++):
     python3 tools/mujoco_feasibility.py --servo-limit-scale 2.0 --timeseries PATH
     python3 tools/mujoco_feasibility.py --kp-scale 5 --kv-scale 10 --timeseries PATH
     python3 tools/mujoco_feasibility.py --duty 0.60 --timeseries PATH
+    python3 tools/mujoco_feasibility.py --stride-mm 30 --step-height-mm 8 --duty 0.70 --cycle-s 0.8 --timeseries PATH
     python3 tools/mujoco_feasibility.py --actuator-model lag --timeseries PATH
 
 Writes simulation/mujoco_feasibility_result.json in default (pd) mode or
@@ -19,7 +20,8 @@ the model's joint range before sending it to the actuators and prints a clamp
 summary line to stdout (without adding fields to the result JSON).
 --servo-limit-scale changes the assumed actuator force limit for this run.
 --kp-scale and --kv-scale multiply the loaded position-actuator gains for this run.
---duty overrides the host gait's stance fraction for this run.
+--duty, --stride-mm, --step-height-mm, and --cycle-s override the host gait's
+stance fraction, stride, swing step height, and cycle duration for this run.
 The runner records what happened without defining a pass/fail criterion or
 claiming that the gait works.
 """
@@ -57,17 +59,26 @@ PROBE = r"""
 #include "gait.hpp"
 int main(int argc, char** argv) {
     quadruped::GaitConfig cfg;
-    if (argc > 1 && std::string_view(argv[1]) == "--neutral") {
-        // Keep all foot targets at (0, hip_height) for the static geometry check.
-        cfg.stride = 0.0;
-        cfg.step_height = 0.0;
-    } else if (argc > 1) {
-        cfg.duty = std::strtod(argv[1], nullptr);
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--neutral") {
+            // Keep all foot targets at (0, hip_height) for the static geometry check.
+            cfg.stride = 0.0;
+            cfg.step_height = 0.0;
+        } else if (arg == "--duty" && i + 1 < argc) {
+            cfg.duty = std::strtod(argv[++i], nullptr);
+        } else if (arg == "--stride-mm" && i + 1 < argc) {
+            cfg.stride = std::strtod(argv[++i], nullptr);
+        } else if (arg == "--step-height-mm" && i + 1 < argc) {
+            cfg.step_height = std::strtod(argv[++i], nullptr);
+        } else {
+            return 2;
+        }
     }
     const auto cycle = quadruped::generate_cycle(cfg);
     const auto feet = quadruped::generate_foot_positions(cfg);
-    std::printf("%d %.17g %.17g %.17g %.17g\n", cfg.steps_per_cycle, cfg.hip_height,
-                cfg.stride, cfg.duty, cfg.knee_offset[0]);
+    std::printf("%d %.17g %.17g %.17g %.17g %.17g\n", cfg.steps_per_cycle, cfg.hip_height,
+                cfg.stride, cfg.duty, cfg.knee_offset[0], cfg.step_height);
     for (size_t i = 0; i < cycle.size(); ++i) {
         for (double v : cycle[i]) std::printf("%.17g ", v);
         for (const auto& f : feet[i]) std::printf("%.17g %.17g ", f.first, f.second);
@@ -77,7 +88,7 @@ int main(int argc, char** argv) {
 """
 
 
-def host_trajectory(duty=None, *, neutral=False):
+def host_trajectory(duty=None, stride_mm=None, step_height_mm=None, *, neutral=False):
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "probe.cpp"
         exe = Path(tmp) / "probe"
@@ -88,14 +99,21 @@ def host_trajectory(duty=None, *, neutral=False):
         command = [str(exe)]
         if neutral:
             command.append("--neutral")
-        elif duty is not None:
-            command.append(str(duty))
+        else:
+            if duty is not None:
+                command.extend(["--duty", str(duty)])
+            if stride_mm is not None:
+                command.extend(["--stride-mm", str(stride_mm)])
+            if step_height_mm is not None:
+                command.extend(["--step-height-mm", str(step_height_mm)])
         lines = subprocess.run(command, check=True, capture_output=True,
                                text=True).stdout.splitlines()
     head = lines[0].split()
     params = {"steps_per_cycle": int(head[0]), "hip_height_mm": float(head[1]),
               "stride_mm": float(head[2]), "duty": float(head[3]),
               "knee_offset_deg": float(head[4])}
+    if step_height_mm is not None:
+        params["step_height_mm"] = float(head[5])
     rows = [[float(v) for v in line.split()] for line in lines[1:]]
     return params, rows
 
@@ -105,6 +123,13 @@ def positive_finite_float(value):
     if not math.isfinite(scale) or scale <= 0.0:
         raise argparse.ArgumentTypeError("expected a finite number greater than zero")
     return scale
+
+
+def nonnegative_finite_float(value):
+    number = float(value)
+    if not math.isfinite(number) or number < 0.0:
+        raise argparse.ArgumentTypeError("expected a finite number greater than or equal to zero")
+    return number
 
 
 def duty_factor(value):
@@ -169,6 +194,24 @@ def parse_args(argv=None):
         type=duty_factor,
         metavar="F",
         help="Override the host gait stance fraction (0 < F <= 1, host default: 0.5).",
+    )
+    parser.add_argument(
+        "--stride-mm",
+        type=nonnegative_finite_float,
+        metavar="MM",
+        help="Override the host gait stride in mm (MM >= 0, host default: 36.0).",
+    )
+    parser.add_argument(
+        "--step-height-mm",
+        type=nonnegative_finite_float,
+        metavar="MM",
+        help="Override the host gait swing step height in mm (MM >= 0, host default: 14.0).",
+    )
+    parser.add_argument(
+        "--cycle-s",
+        type=positive_finite_float,
+        metavar="S",
+        help="Override the gait cycle duration in seconds (S > 0, default: 1.6).",
     )
     args = parser.parse_args(argv)
     if args.actuator_model == "lag" and (args.kp_scale != 1.0 or args.kv_scale != 1.0):
@@ -240,7 +283,8 @@ def main(argv=None):
     import numpy as np
     import mujoco
 
-    params, rows = host_trajectory(args.duty)
+    cycle_s = CYCLE_S if args.cycle_s is None else args.cycle_s
+    params, rows = host_trajectory(args.duty, args.stride_mm, args.step_height_mm)
     servo = np.array([r[:8] for r in rows])
     feet_mm = np.array([r[8:16] for r in rows]).reshape(len(rows), 4, 2)
     zeros = np.array([HIP_ZERO, KNEE_ZERO] * 4)
@@ -248,7 +292,7 @@ def main(argv=None):
     n = len(targets)
 
     result = {"mujoco_version": mujoco.__version__, "gait_params": params,
-              "cycle_s": CYCLE_S, "cycles": CYCLES, "settle_s": SETTLE_S}
+              "cycle_s": cycle_s, "cycles": CYCLES, "settle_s": SETTLE_S}
     if lag:
         result_path.parent.mkdir(parents=True, exist_ok=True)
         result.update(actuator_model="lag", lag_assumptions={
@@ -294,7 +338,7 @@ def main(argv=None):
                   nu=int(model.nu), total_mass_kg=float(model.body_mass.sum()))
 
     def ctrl_at(t):
-        u = (t / CYCLE_S) % 1.0 * n
+        u = (t / cycle_s) % 1.0 * n
         i0 = int(u) % n
         f = u - int(u)
         return targets[i0] * (1 - f) + targets[(i0 + 1) % n] * f
@@ -342,7 +386,7 @@ def main(argv=None):
     )
     mujoco.mj_forward(model, data)
 
-    steps = int(round((SETTLE_S + CYCLES * CYCLE_S) / model.opt.timestep))
+    steps = int(round((SETTLE_S + CYCLES * cycle_s) / model.opt.timestep))
     settle_steps = int(round(SETTLE_S / model.opt.timestep))
     foot_counts, non_foot_contact_points, sat = [], 0, 0
     clamped_steps = 0

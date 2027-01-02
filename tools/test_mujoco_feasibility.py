@@ -393,7 +393,7 @@ def _make_fake_mujoco(step_script, timestep_s=0.001, load_error=None,
     return mod
 
 
-def _synthetic_trajectory(_duty=None):
+def _synthetic_trajectory(_duty=None, _stride_mm=None, _step_height_mm=None):
     params = {
         "steps_per_cycle": 4,
         "hip_height_mm": 95.0,
@@ -492,6 +492,9 @@ class CliParsingTest(unittest.TestCase):
         self.assertFalse(args.clamp_targets)
         self.assertEqual(args.servo_limit_scale, 1.0)
         self.assertIsNone(args.duty)
+        self.assertIsNone(args.stride_mm)
+        self.assertIsNone(args.step_height_mm)
+        self.assertIsNone(args.cycle_s)
         self.assertEqual(args.actuator_model, "pd")
 
     def test_actuator_model_choices_and_gain_scale_validation(self):
@@ -514,6 +517,37 @@ class CliParsingTest(unittest.TestCase):
                 with self.assertRaises(SystemExit) as exc:
                     runner.parse_args([f"--duty={value}"])
                 self.assertEqual(exc.exception.code, 2)
+
+    def test_gait_overrides_accept_valid_values(self):
+        for flag, attr, values in (
+            ("--stride-mm", "stride_mm", ("0", "30", "36.5")),
+            ("--step-height-mm", "step_height_mm", ("0", "8", "14.5")),
+            ("--cycle-s", "cycle_s", ("0.8", "1.6", "2.5")),
+        ):
+            for value in values:
+                with self.subTest(flag=flag, value=value):
+                    args = runner.parse_args([flag, value])
+                    self.assertEqual(getattr(args, attr), float(value))
+        combined = runner.parse_args([
+            "--stride-mm", "30", "--step-height-mm", "8",
+            "--duty", "0.70", "--cycle-s", "0.8",
+        ])
+        self.assertEqual(combined.stride_mm, 30.0)
+        self.assertEqual(combined.step_height_mm, 8.0)
+        self.assertEqual(combined.duty, 0.7)
+        self.assertEqual(combined.cycle_s, 0.8)
+
+    def test_gait_overrides_reject_invalid_values(self):
+        for flag, invalid in (
+            ("--stride-mm", ("-0.1", "-1", "nan", "inf", "-inf", "bad")),
+            ("--step-height-mm", ("-0.1", "-1", "nan", "inf", "-inf", "bad")),
+            ("--cycle-s", ("0", "-0.5", "nan", "inf", "-inf", "bad")),
+        ):
+            for value in invalid:
+                with self.subTest(flag=flag, value=value), contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as exc:
+                        runner.parse_args([f"{flag}={value}"])
+                    self.assertEqual(exc.exception.code, 2)
 
     def test_servo_limit_scale_rejects_invalid_values(self):
         for value in ("0", "-1", "nan", "inf", "bad"):
@@ -547,6 +581,9 @@ class CliParsingTest(unittest.TestCase):
         self.assertIn("--timeseries", proc.stdout)
         self.assertIn("--clamp-targets", proc.stdout)
         self.assertIn("--duty", proc.stdout)
+        self.assertIn("--stride-mm", proc.stdout)
+        self.assertIn("--step-height-mm", proc.stdout)
+        self.assertIn("--cycle-s", proc.stdout)
 
     def test_unknown_flag_exits_with_code_2(self):
         proc = subprocess.run(
@@ -654,6 +691,109 @@ class DutyOverrideTest(unittest.TestCase):
             self.assertEqual(len(override_ctrls), len(default_ctrls))
             self.assertNotEqual(override_ctrls[2:], default_ctrls[2:])
             self.assertEqual(len(timeseries.read_text().splitlines()), len(override_ctrls))
+
+    def test_stride_step_height_and_cycle_overrides(self):
+        host_trajectory = runner.host_trajectory
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            default_ctrls = []
+            default_result = tmp / "default.json"
+            code, _ = _run_stubbed(
+                [], SAMPLE_SCRIPT, default_result,
+                trajectory_fn=host_trajectory, recorded_ctrls=default_ctrls,
+            )
+            self.assertEqual(code, 0)
+            default_summary = json.loads(default_result.read_text())
+            default_params = default_summary["gait_params"]
+            self.assertNotIn("step_height_mm", default_params)
+
+            stride_ctrls = []
+            stride_result = tmp / "stride.json"
+            code, _ = _run_stubbed(
+                ["--stride-mm", "30"], SAMPLE_SCRIPT, stride_result,
+                trajectory_fn=host_trajectory, recorded_ctrls=stride_ctrls,
+            )
+            self.assertEqual(code, 0)
+            stride_summary = json.loads(stride_result.read_text())
+            self.assertEqual(stride_summary["gait_params"], dict(default_params, stride_mm=30.0))
+            self.assertEqual(len(stride_ctrls), len(default_ctrls))
+            self.assertNotEqual(stride_ctrls, default_ctrls)
+
+            height_ctrls = []
+            height_result = tmp / "height.json"
+            code, _ = _run_stubbed(
+                ["--step-height-mm", "8"], SAMPLE_SCRIPT, height_result,
+                trajectory_fn=host_trajectory, recorded_ctrls=height_ctrls,
+            )
+            self.assertEqual(code, 0)
+            height_summary = json.loads(height_result.read_text())
+            self.assertEqual(
+                height_summary["gait_params"], dict(default_params, step_height_mm=8.0)
+            )
+            self.assertEqual(len(height_ctrls), len(default_ctrls))
+            # Step 3 is phase 0.25 (mid-swing for FR+RL), so step height changes targets there.
+            self.assertNotEqual(height_ctrls[3], default_ctrls[3])
+
+            cycle_ctrls = []
+            cycle_result = tmp / "cycle.json"
+            cycle_ts = tmp / "cycle.jsonl"
+            code, _ = _run_stubbed(
+                ["--cycle-s", "0.008", "--timeseries", str(cycle_ts)],
+                SAMPLE_SCRIPT, cycle_result,
+                trajectory_fn=host_trajectory, recorded_ctrls=cycle_ctrls,
+            )
+            self.assertEqual(code, 0)
+            cycle_summary = json.loads(cycle_result.read_text())
+            self.assertEqual(cycle_summary["gait_params"], default_params)
+            self.assertEqual(cycle_summary["cycle_s"], 0.008)
+            self.assertEqual(cycle_summary["steps_requested"], 10)
+            self.assertEqual(cycle_summary["steps_completed"], 10)
+            self.assertEqual(len(cycle_ctrls), 10)
+            self.assertEqual(len(cycle_ts.read_text().splitlines()), 10)
+            # At double cycle duration, gait step t=0.002 (index 4) hits phase 0.25,
+            # matching index 3 (t=0.001) of the 0.004 s default run.
+            self.assertEqual(cycle_ctrls[4], default_ctrls[3])
+
+            combined_ctrls = []
+            combined_result = tmp / "combined.json"
+            combined_ts = tmp / "combined.jsonl"
+            code, _ = _run_stubbed(
+                [
+                    "--stride-mm", "30",
+                    "--step-height-mm", "8",
+                    "--duty", "0.70",
+                    "--cycle-s", "0.008",
+                    "--timeseries", str(combined_ts),
+                ],
+                SAMPLE_SCRIPT, combined_result,
+                trajectory_fn=host_trajectory, recorded_ctrls=combined_ctrls,
+            )
+            self.assertEqual(code, 0)
+            combined_summary = json.loads(combined_result.read_text())
+            self.assertEqual(
+                combined_summary["gait_params"],
+                dict(default_params, stride_mm=30.0, step_height_mm=8.0, duty=0.7),
+            )
+            self.assertEqual(combined_summary["cycle_s"], 0.008)
+            self.assertEqual(combined_summary["steps_requested"], 10)
+            self.assertEqual(len(combined_ctrls), 10)
+            self.assertNotEqual(combined_ctrls, cycle_ctrls)
+            self.assertEqual(len(combined_ts.read_text().splitlines()), 10)
+
+    def test_explicit_default_cycle_s_preserves_output_bytes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = Path(tmpdir) / "result.json"
+            timeseries = Path(tmpdir) / "run.jsonl"
+            flags = ["--timeseries", str(timeseries)]
+            code, stdout = _run_stubbed(flags, SAMPLE_SCRIPT, result)
+            self.assertEqual(code, 0)
+            baseline = (result.read_bytes(), timeseries.read_bytes(), stdout)
+
+            code, stdout = _run_stubbed(
+                [*flags, "--cycle-s", "0.004"], SAMPLE_SCRIPT, result
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual((result.read_bytes(), timeseries.read_bytes(), stdout), baseline)
 
 
 class ServoLimitScaleTest(unittest.TestCase):
@@ -1200,7 +1340,7 @@ class TimeseriesOutputTest(unittest.TestCase):
             )
 
 
-def _out_of_range_trajectory(_duty=None):
+def _out_of_range_trajectory(_duty=None, _stride_mm=None, _step_height_mm=None):
     params = {
         "steps_per_cycle": 4,
         "hip_height_mm": 95.0,
