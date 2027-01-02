@@ -69,3 +69,73 @@ to a build-time option rather than growing the default firmware.
 trot against a simple tilt compensation on synthetic disturbances. It is an
 approximation with no pass/fail criteria and does not change the go/no-go
 criteria above; firmware changes wait for real posture data.
+
+## Posture log statistics
+
+`software/tools/posture_log_stats.py` summarises posture samples from serial logs. For each log file it counts the valid posture lines and reports pitch and roll statistics derived from those lines.
+
+**Usage**
+
+```sh
+python3 software/tools/posture_log_stats.py software/tools/sample_posture_log.txt
+```
+
+To compare a baseline log with an optional second file (a trial log):
+
+```sh
+python3 software/tools/posture_log_stats.py software/tools/sample_posture_log.txt software/tools/sample_posture_log.txt
+```
+
+**Input format**
+
+Each posture line has four whitespace-separated fields:
+
+```
+P <pitch_deg> R <roll_deg>
+```
+
+For example, `P 1.00 R -2.00`. A line is counted only if it has exactly four fields, the first field is `P`, the third field is `R`, and the second and fourth fields parse as finite numbers. All other lines are skipped.
+
+**Output**
+
+For one file the tool prints five lines:
+
+```
+Sample count: 12
+Pitch RMS: 2.160 deg
+Roll RMS: 4.320 deg
+Peak |pitch|: 3.000 deg
+Peak |roll|: 6.000 deg
+```
+
+- `Sample count:` is the number of counted posture lines.
+- `Pitch RMS:` is the square root of the sum of the squared pitch values divided by the sample count, printed to three decimal places.
+- `Roll RMS:` is the square root of the sum of the squared roll values divided by the sample count, printed to three decimal places.
+- `Peak |pitch|:` is the largest absolute pitch value among the counted lines, printed to three decimal places.
+- `Peak |roll|:` is the largest absolute roll value among the counted lines, printed to three decimal places.
+
+For two files (baseline and trial) the tool prints the baseline block prefixed with `Baseline (<baseline>)`, a blank line and the trial block prefixed with `Trial (<trial>)`, and a blank line followed by two comparison lines:
+
+```
+Baseline (software/tools/sample_posture_log.txt)
+Sample count: 12
+Pitch RMS: 2.160 deg
+Roll RMS: 4.320 deg
+Peak |pitch|: 3.000 deg
+Peak |roll|: 6.000 deg
+
+Trial (software/tools/sample_posture_log.txt)
+Sample count: 12
+Pitch RMS: 2.160 deg
+Roll RMS: 4.320 deg
+Peak |pitch|: 3.000 deg
+Peak |roll|: 6.000 deg
+
+Pitch RMS change: +0.00%
+Roll RMS change: +0.00%
+```
+
+- `Pitch RMS change:` and `Roll RMS change:` each report `(trial_rms - baseline_rms) / baseline_rms * 100` computed from the unrounded RMS values for that axis, printed with a leading `+` or `-` sign to two decimal places followed by `%`.
+- When a baseline axis RMS is zero, that axis reports `undefined (baseline RMS is zero)` (the other axis still reports its percentage change if its baseline RMS is non-zero).
+
+If an input file cannot be read or contains no counted posture lines (in either single-file or two-file mode), the tool exits with an error and prints no statistics.
