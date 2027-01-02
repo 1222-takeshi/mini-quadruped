@@ -1,0 +1,767 @@
+{
+  "caveat": "Assumed-limits MuJoCo model; comparison values only, no pass/fail criteria, not evidence about the real machine.",
+  "unavailable_from_recorded_jsonl_alone": [
+    "per-geom contact point count per step (summary has only whole-run total across all geoms)",
+    "contact penetration depth (-contact.dist) for lower-link boxes",
+    "lower-link contact force vectors (vertical Fz and horizontal Fx)",
+    "vertical normal component Fz of foot forces (JSONL records Euclidean force magnitude)",
+    "actual hip and knee joint angles qpos, joint tracking errors, and base roll/pitch (JSONL records base height and scalar tilt)",
+    "local contact coordinates on the lower-link box"
+  ],
+  "runs": {
+    "default": {
+      "name": "default",
+      "label": "Current defaults (stride 36 mm, step 14 mm, duty 0.50, cycle 1.6 s)",
+      "summary_file": "simulation/integrator_study/implicitfast.json",
+      "timeseries_file": "simulation/integrator_study/implicitfast.jsonl",
+      "gait_params": {
+        "steps_per_cycle": 40,
+        "hip_height_mm": 95.0,
+        "stride_mm": 36.0,
+        "duty": 0.5,
+        "knee_offset_deg": -25.0
+      },
+      "cycle_s": 1.6,
+      "cycles": 5,
+      "settle_s": 0.5,
+      "timestep_s": 0.0005,
+      "total_steps": 17000,
+      "hold_steps": 1000,
+      "gait_steps": 16000,
+      "weight_n": 3.1117320000000004,
+      "initial_height_offset_mm": 0.5883535162384311,
+      "commanded_cycle_kinematics": {
+        "hip_deg_range": [
+          -51.72898148101329,
+          -20.716628295554514
+        ],
+        "knee_deg_range": [
+          57.21419116402976,
+          85.59343140591517
+        ],
+        "a1_plus_a2_deg_range": [
+          15.039844272455134,
+          43.060535826212885
+        ],
+        "stance_a1_plus_a2_deg_range": [
+          16.398506789888266,
+          36.49756286847524
+        ],
+        "swing_a1_plus_a2_deg_range": [
+          15.039844272455134,
+          43.060535826212885
+        ],
+        "row0_FL_RR_deg": {
+          "hip": -20.716628295554514,
+          "knee": 57.21419116402976,
+          "a1_plus_a2": 36.49756286847524,
+          "static_level_box_to_foot_margin_mm": 0.4100595622528319
+        },
+        "row0_FR_RL_deg": {
+          "hip": -42.17434689157462,
+          "knee": 57.21419116402976,
+          "a1_plus_a2": 15.039844272455136,
+          "static_level_box_to_foot_margin_mm": 3.073988556460401
+        },
+        "static_level_box_to_foot_margin_mm_range": [
+          -0.34919909579560465,
+          3.073988556460401
+        ],
+        "stance_static_margin_mm_range": [
+          0.4100595622528319,
+          2.9016329112535932
+        ],
+        "swing_static_margin_mm_range": [
+          -0.34919909579560465,
+          3.073988556460401
+        ]
+      },
+      "non_foot_overview": {
+        "unique_geoms": [
+          "FL_lower/geom#4",
+          "FR_lower/geom#7",
+          "RL_lower/geom#10",
+          "RR_lower/geom#13"
+        ],
+        "any_contact_steps_total": 16750,
+        "any_contact_fraction_total": 0.9852941176470589,
+        "any_contact_steps_hold": 979,
+        "any_contact_fraction_hold": 0.979,
+        "first_contact_step_hold": 21,
+        "any_contact_steps_gait": 15771,
+        "any_contact_fraction_gait": 0.9856875,
+        "first_contact_step_gait": 1000,
+        "summed_geom_steps": 40038,
+        "summary_contact_points_summed": 51371,
+        "mean_contact_points_per_touching_geom_step": 1.2830560967081273,
+        "simultaneous_geoms_per_step_hold": {
+          "0": 21,
+          "1": 3,
+          "2": 976
+        },
+        "simultaneous_geoms_per_step_gait": {
+          "0": 229,
+          "1": 2481,
+          "2": 4268,
+          "3": 9022
+        }
+      },
+      "recorded_foot_force_magnitude_sum_n": {
+        "note": "Sum of per-foot Euclidean force magnitudes (includes tangential components); upper bound on vertical foot support.",
+        "hold_mean_n": 2.2167599291162516,
+        "hold_mean_pct_weight": 71.23878049640044,
+        "hold_tail_900_999_mean_n": 2.2249827644459854,
+        "hold_tail_900_999_pct_weight": 71.50303318042765,
+        "gait_mean_n": 1.375839981801963,
+        "gait_mean_pct_weight": 44.214604014804706
+      },
+      "per_leg": {
+        "FL": {
+          "geom": "FL_lower/geom#4",
+          "first_contact_step": 21,
+          "total_steps": 8223,
+          "total_fraction": 0.48370588235294115,
+          "hold_steps": 979,
+          "hold_fraction": 0.979,
+          "hold_with_foot": 979,
+          "hold_without_foot": 0,
+          "gait_steps": 7244,
+          "gait_fraction": 0.45275,
+          "stance_total_steps": 8000,
+          "stance_box_steps": 7053,
+          "stance_box_fraction": 0.881625,
+          "stance_with_foot": 7053,
+          "stance_without_foot": 0,
+          "swing_total_steps": 8000,
+          "swing_box_steps": 191,
+          "swing_box_fraction": 0.023875,
+          "swing_with_foot": 191,
+          "swing_without_foot": 0,
+          "foot_surface_clearance_mm_when_box_touches": {
+            "hold": {
+              "n": 979,
+              "mean": -0.615625592406841,
+              "p50": -0.6274941518444157,
+              "p90": -0.4273992475626016,
+              "p95": -0.2646512301601822,
+              "p99": -0.1947281934921276,
+              "min": -1.1713659768412656,
+              "max": -0.19141415631549352
+            },
+            "stance": {
+              "n": 7053,
+              "mean": -0.6771276671275194,
+              "p50": -0.44362403955432606,
+              "p90": -0.20770197321905176,
+              "p95": -0.19865942776788342,
+              "p99": -0.19224985034356645,
+              "min": -2.6294371683847464,
+              "max": -0.19048543611828883
+            },
+            "swing": {
+              "n": 191,
+              "mean": -1.2401777863101409,
+              "p50": -1.3483561887962905,
+              "p90": -0.3656441574069443,
+              "p95": -0.2567574090453434,
+              "p99": -0.14762404693450196,
+              "min": -2.0287616628190164,
+              "max": -0.14657593334286168
+            }
+          },
+          "commanded_a1_plus_a2_deg_when_box_touches": {
+            "stance": {
+              "n": 7053,
+              "mean": 28.202091490266422,
+              "p50": 28.62185938929517,
+              "p90": 35.154258094662204,
+              "p95": 35.8462537819369,
+              "p99": 36.36730105116757,
+              "min": 18.18529391406084,
+              "max": 36.49756286847524
+            },
+            "swing": {
+              "n": 191,
+              "mean": 37.02096094475445,
+              "p50": 37.010224573959,
+              "p90": 37.44193969436631,
+              "p95": 37.482412986904535,
+              "p99": 37.52288627944271,
+              "min": 36.49756286847528,
+              "max": 37.522886279442766
+            }
+          }
+        },
+        "FR": {
+          "geom": "FR_lower/geom#7",
+          "first_contact_step": 2563,
+          "total_steps": 7230,
+          "total_fraction": 0.4252941176470588,
+          "hold_steps": 0,
+          "hold_fraction": 0.0,
+          "hold_with_foot": 0,
+          "hold_without_foot": 0,
+          "gait_steps": 7230,
+          "gait_fraction": 0.451875,
+          "stance_total_steps": 8000,
+          "stance_box_steps": 7044,
+          "stance_box_fraction": 0.8805,
+          "stance_with_foot": 7044,
+          "stance_without_foot": 0,
+          "swing_total_steps": 8000,
+          "swing_box_steps": 186,
+          "swing_box_fraction": 0.02325,
+          "swing_with_foot": 186,
+          "swing_without_foot": 0,
+          "foot_surface_clearance_mm_when_box_touches": {
+            "hold": null,
+            "stance": {
+              "n": 7044,
+              "mean": -0.7220191385946468,
+              "p50": -0.4501423428989156,
+              "p90": -0.20271260608469305,
+              "p95": -0.19532668726365815,
+              "p99": -0.18555799922675617,
+              "min": -2.6230125133860334,
+              "max": -0.18432812789672282
+            },
+            "swing": {
+              "n": 186,
+              "mean": -1.2672922678910992,
+              "p50": -1.3536008320189545,
+              "p90": -0.41708696409130125,
+              "p95": -0.28882201830916515,
+              "p99": -0.20073780944891376,
+              "min": -2.0406404590720935,
+              "max": -0.18997169178009993
+            }
+          },
+          "commanded_a1_plus_a2_deg_when_box_touches": {
+            "stance": {
+              "n": 7044,
+              "mean": 28.214843539858652,
+              "p50": 28.634834070579625,
+              "p90": 35.154258094662204,
+              "p95": 35.8462537819369,
+              "p99": 36.36730105116759,
+              "min": 18.250442085697593,
+              "max": 36.49756286847524
+            },
+            "swing": {
+              "n": 186,
+              "mean": 37.00746832823058,
+              "p50": 37.010224573958965,
+              "p90": 37.414957499340886,
+              "p95": 37.46217634063543,
+              "p99": 37.49590408441726,
+              "min": 36.497562868475256,
+              "max": 37.49590408441726
+            }
+          }
+        },
+        "RL": {
+          "geom": "RL_lower/geom#10",
+          "first_contact_step": 1535,
+          "total_steps": 11726,
+          "total_fraction": 0.689764705882353,
+          "hold_steps": 0,
+          "hold_fraction": 0.0,
+          "hold_with_foot": 0,
+          "hold_without_foot": 0,
+          "gait_steps": 11726,
+          "gait_fraction": 0.732875,
+          "stance_total_steps": 8000,
+          "stance_box_steps": 6420,
+          "stance_box_fraction": 0.8025,
+          "stance_with_foot": 6420,
+          "stance_without_foot": 0,
+          "swing_total_steps": 8000,
+          "swing_box_steps": 5306,
+          "swing_box_fraction": 0.66325,
+          "swing_with_foot": 1936,
+          "swing_without_foot": 3370,
+          "foot_surface_clearance_mm_when_box_touches": {
+            "hold": null,
+            "stance": {
+              "n": 6420,
+              "mean": -0.5331095604120761,
+              "p50": -0.34573897032918066,
+              "p90": -0.1546218396522006,
+              "p95": -0.12140681103754974,
+              "p99": -0.11146233317600794,
+              "min": -1.44781665106723,
+              "max": -0.10932450769258073
+            },
+            "swing": {
+              "n": 5306,
+              "mean": 0.13255534063397348,
+              "p50": 0.18400487966709328,
+              "p90": 0.6230196312823196,
+              "p95": 0.639768169973875,
+              "p99": 0.6461235568569164,
+              "min": -0.8158406683003135,
+              "max": 0.6520591763536461
+            }
+          },
+          "commanded_a1_plus_a2_deg_when_box_touches": {
+            "stance": {
+              "n": 6420,
+              "mean": 27.91555349336833,
+              "p50": 28.260065271293257,
+              "p90": 34.35910683327435,
+              "p95": 35.016793808616825,
+              "p99": 35.52550985576051,
+              "min": 18.804201544609796,
+              "max": 35.64520197339577
+            },
+            "swing": {
+              "n": 5306,
+              "mean": 38.91885312103886,
+              "p50": 40.403366502079734,
+              "p90": 42.94080524905297,
+              "p95": 43.00744952036657,
+              "p99": 43.05055827811622,
+              "min": 28.079824602657883,
+              "max": 43.06053582621288
+            }
+          }
+        },
+        "RR": {
+          "geom": "RR_lower/geom#13",
+          "first_contact_step": 24,
+          "total_steps": 12859,
+          "total_fraction": 0.7564117647058823,
+          "hold_steps": 976,
+          "hold_fraction": 0.976,
+          "hold_with_foot": 976,
+          "hold_without_foot": 0,
+          "gait_steps": 11883,
+          "gait_fraction": 0.7426875,
+          "stance_total_steps": 8000,
+          "stance_box_steps": 6514,
+          "stance_box_fraction": 0.81425,
+          "stance_with_foot": 6514,
+          "stance_without_foot": 0,
+          "swing_total_steps": 8000,
+          "swing_box_steps": 5369,
+          "swing_box_fraction": 0.671125,
+          "swing_with_foot": 1954,
+          "swing_without_foot": 3415,
+          "foot_surface_clearance_mm_when_box_touches": {
+            "hold": {
+              "n": 976,
+              "mean": -0.6557970227064931,
+              "p50": -0.6491701871421751,
+              "p90": -0.5403001419567776,
+              "p95": -0.5163014924880203,
+              "p99": -0.5093706126776546,
+              "min": -1.0004149364419126,
+              "max": -0.4308947012923352
+            },
+            "stance": {
+              "n": 6514,
+              "mean": -0.5445714450777122,
+              "p50": -0.40861737831542844,
+              "p90": -0.2034873518526945,
+              "p95": -0.12530963854382374,
+              "p99": -0.11198375271170893,
+              "min": -1.4610772655710607,
+              "max": -0.10754713712428798
+            },
+            "swing": {
+              "n": 5369,
+              "mean": 0.11400283855447157,
+              "p50": 0.17075245240042153,
+              "p90": 0.6074747199937139,
+              "p95": 0.6246865683120896,
+              "p99": 0.6297504711845301,
+              "min": -0.8142276850736765,
+              "max": 0.6312530665307262
+            }
+          },
+          "commanded_a1_plus_a2_deg_when_box_touches": {
+            "stance": {
+              "n": 6514,
+              "mean": 28.05126835706899,
+              "p50": 28.400491346230734,
+              "p90": 34.54477914809545,
+              "p95": 35.2067890896867,
+              "p99": 35.891566285528924,
+              "min": 18.82048858751899,
+              "max": 36.49756286847524
+            },
+            "swing": {
+              "n": 5369,
+              "mean": 38.79452451366363,
+              "p50": 40.3407098442115,
+              "p90": 42.93959712179751,
+              "p95": 43.007449520366556,
+              "p99": 43.05055827811621,
+              "min": 28.079824602657883,
+              "max": 43.06053582621288
+            }
+          }
+        }
+      }
+    },
+    "candidate": {
+      "name": "candidate",
+      "label": "External candidate (stride 30 mm, step 8 mm, duty 0.70, cycle 0.8 s)",
+      "summary_file": "simulation/gait_candidate_study/candidate_stride30_step8_duty070_cycle08.json",
+      "timeseries_file": "simulation/gait_candidate_study/candidate_stride30_step8_duty070_cycle08.jsonl",
+      "gait_params": {
+        "steps_per_cycle": 40,
+        "hip_height_mm": 95.0,
+        "stride_mm": 30.0,
+        "duty": 0.7,
+        "knee_offset_deg": -25.0,
+        "step_height_mm": 8.0
+      },
+      "cycle_s": 0.8,
+      "cycles": 5,
+      "settle_s": 0.5,
+      "timestep_s": 0.0005,
+      "total_steps": 9000,
+      "hold_steps": 1000,
+      "gait_steps": 8000,
+      "weight_n": 3.1117320000000004,
+      "initial_height_offset_mm": 0.5495924334796608,
+      "commanded_cycle_kinematics": {
+        "hip_deg_range": [
+          -45.74326444615977,
+          -23.097739814895366
+        ],
+        "knee_deg_range": [
+          58.33175674645835,
+          75.8280155359225
+        ],
+        "a1_plus_a2_deg_range": [
+          17.288763701770208,
+          38.379866858017095
+        ],
+        "stance_a1_plus_a2_deg_range": [
+          18.073193278548622,
+          35.23401693156299
+        ],
+        "swing_a1_plus_a2_deg_range": [
+          17.288763701770208,
+          38.379866858017095
+        ],
+        "row0_FL_RR_deg": {
+          "hip": -23.097739814895366,
+          "knee": 58.33175674645835,
+          "a1_plus_a2": 35.23401693156299,
+          "static_level_box_to_foot_margin_mm": 0.5604494901958962
+        },
+        "row0_FR_RL_deg": {
+          "hip": -37.08349592104468,
+          "knee": 60.37061368298373,
+          "a1_plus_a2": 23.28711776193905,
+          "static_level_box_to_foot_margin_mm": 2.030637481153145
+        },
+        "static_level_box_to_foot_margin_mm_range": [
+          0.18838145270619594,
+          2.788721680714788
+        ],
+        "stance_static_margin_mm_range": [
+          0.5604494901958962,
+          2.689273902356778
+        ],
+        "swing_static_margin_mm_range": [
+          0.18838145270619594,
+          2.788721680714788
+        ]
+      },
+      "non_foot_overview": {
+        "unique_geoms": [
+          "FL_lower/geom#4",
+          "FR_lower/geom#7",
+          "RL_lower/geom#10",
+          "RR_lower/geom#13"
+        ],
+        "any_contact_steps_total": 8974,
+        "any_contact_fraction_total": 0.9971111111111111,
+        "any_contact_steps_hold": 974,
+        "any_contact_fraction_hold": 0.974,
+        "first_contact_step_hold": 26,
+        "any_contact_steps_gait": 8000,
+        "any_contact_fraction_gait": 1.0,
+        "first_contact_step_gait": 1000,
+        "summed_geom_steps": 17972,
+        "summary_contact_points_summed": 34057,
+        "mean_contact_points_per_touching_geom_step": 1.895003338526597,
+        "simultaneous_geoms_per_step_hold": {
+          "0": 26,
+          "1": 21,
+          "2": 953
+        },
+        "simultaneous_geoms_per_step_gait": {
+          "1": 563,
+          "2": 6829,
+          "3": 608
+        }
+      },
+      "recorded_foot_force_magnitude_sum_n": {
+        "note": "Sum of per-foot Euclidean force magnitudes (includes tangential components); upper bound on vertical foot support.",
+        "hold_mean_n": 2.436352204903005,
+        "hold_mean_pct_weight": 78.29569528812266,
+        "hold_tail_900_999_mean_n": 2.442182508214581,
+        "hold_tail_900_999_pct_weight": 78.4830605018228,
+        "gait_mean_n": 2.5784651602019095,
+        "gait_mean_pct_weight": 82.8627002647371
+      },
+      "per_leg": {
+        "FL": {
+          "geom": "FL_lower/geom#4",
+          "first_contact_step": 26,
+          "total_steps": 4812,
+          "total_fraction": 0.5346666666666666,
+          "hold_steps": 956,
+          "hold_fraction": 0.956,
+          "hold_with_foot": 956,
+          "hold_without_foot": 0,
+          "gait_steps": 3856,
+          "gait_fraction": 0.482,
+          "stance_total_steps": 5601,
+          "stance_box_steps": 3856,
+          "stance_box_fraction": 0.688448491340832,
+          "stance_with_foot": 3856,
+          "stance_without_foot": 0,
+          "swing_total_steps": 2399,
+          "swing_box_steps": 0,
+          "swing_box_fraction": 0.0,
+          "swing_with_foot": 0,
+          "swing_without_foot": 0,
+          "foot_surface_clearance_mm_when_box_touches": {
+            "hold": {
+              "n": 956,
+              "mean": -0.6485201709792922,
+              "p50": -0.6440512595340857,
+              "p90": -0.574733534657837,
+              "p95": -0.45179016054379495,
+              "p99": -0.33818751579907563,
+              "min": -1.1607212824709503,
+              "max": -0.3121345670137514
+            },
+            "stance": {
+              "n": 3856,
+              "mean": -1.1829145293733956,
+              "p50": -1.2016160784631387,
+              "p90": -0.8724599637850586,
+              "p95": -0.732949947106134,
+              "p99": -0.6436504662898135,
+              "min": -1.630852354139495,
+              "max": -0.4018844188146938
+            },
+            "swing": null
+          },
+          "commanded_a1_plus_a2_deg_when_box_touches": {
+            "stance": {
+              "n": 3856,
+              "mean": 28.79433456875341,
+              "p50": 29.006014504685822,
+              "p90": 33.405754237924675,
+              "p95": 33.89888722539416,
+              "p99": 34.77270497704451,
+              "min": 21.296100750108565,
+              "max": 35.23401693156299
+            },
+            "swing": null
+          }
+        },
+        "FR": {
+          "geom": "FR_lower/geom#7",
+          "first_contact_step": 1893,
+          "total_steps": 3758,
+          "total_fraction": 0.41755555555555557,
+          "hold_steps": 0,
+          "hold_fraction": 0.0,
+          "hold_with_foot": 0,
+          "hold_without_foot": 0,
+          "gait_steps": 3758,
+          "gait_fraction": 0.46975,
+          "stance_total_steps": 5600,
+          "stance_box_steps": 3758,
+          "stance_box_fraction": 0.6710714285714285,
+          "stance_with_foot": 3758,
+          "stance_without_foot": 0,
+          "swing_total_steps": 2400,
+          "swing_box_steps": 0,
+          "swing_box_fraction": 0.0,
+          "swing_with_foot": 0,
+          "swing_without_foot": 0,
+          "foot_surface_clearance_mm_when_box_touches": {
+            "hold": null,
+            "stance": {
+              "n": 3758,
+              "mean": -1.2399844461670388,
+              "p50": -1.2360318954270548,
+              "p90": -0.967376315265238,
+              "p95": -0.9406078788458931,
+              "p99": -0.7187575118677126,
+              "min": -1.6811833207909495,
+              "max": -0.3972855608954497
+            },
+            "swing": null
+          },
+          "commanded_a1_plus_a2_deg_when_box_touches": {
+            "stance": {
+              "n": 3758,
+              "mean": 28.62949678884539,
+              "p50": 28.8360409915637,
+              "p90": 33.15696234460282,
+              "p95": 33.65257837491497,
+              "p99": 34.03494199465359,
+              "min": 21.314475458815966,
+              "max": 34.1488483131034
+            },
+            "swing": null
+          }
+        },
+        "RL": {
+          "geom": "RL_lower/geom#10",
+          "first_contact_step": 1717,
+          "total_steps": 4256,
+          "total_fraction": 0.4728888888888889,
+          "hold_steps": 0,
+          "hold_fraction": 0.0,
+          "hold_with_foot": 0,
+          "hold_without_foot": 0,
+          "gait_steps": 4256,
+          "gait_fraction": 0.532,
+          "stance_total_steps": 5600,
+          "stance_box_steps": 3884,
+          "stance_box_fraction": 0.6935714285714286,
+          "stance_with_foot": 3884,
+          "stance_without_foot": 0,
+          "swing_total_steps": 2400,
+          "swing_box_steps": 372,
+          "swing_box_fraction": 0.155,
+          "swing_with_foot": 357,
+          "swing_without_foot": 15,
+          "foot_surface_clearance_mm_when_box_touches": {
+            "hold": null,
+            "stance": {
+              "n": 3884,
+              "mean": -1.4492298513233157,
+              "p50": -1.394882224616559,
+              "p90": -1.0653484738405565,
+              "p95": -1.035864543332311,
+              "p99": -0.8304250455297363,
+              "min": -2.4950624014821083,
+              "max": -0.6387384975626619
+            },
+            "swing": {
+              "n": 372,
+              "mean": -0.8017510093487423,
+              "p50": -0.9466142263820965,
+              "p90": -0.1856082126158911,
+              "p95": -0.03439651668607705,
+              "p99": 0.09676180540920969,
+              "min": -1.1726594158978478,
+              "max": 0.1493983931362018
+            }
+          },
+          "commanded_a1_plus_a2_deg_when_box_touches": {
+            "stance": {
+              "n": 3884,
+              "mean": 29.839874990716407,
+              "p50": 30.03047979752445,
+              "p90": 34.287384571221956,
+              "p95": 34.767320012594915,
+              "p99": 35.138284230236216,
+              "min": 23.621806553819106,
+              "max": 35.23401693156299
+            },
+            "swing": {
+              "n": 372,
+              "mean": 36.80067491159414,
+              "p50": 36.932759501694775,
+              "p90": 37.803581826678005,
+              "p95": 37.91218722533258,
+              "p99": 38.13727191404423,
+              "min": 35.234016931563005,
+              "max": 38.1732981837338
+            }
+          }
+        },
+        "RR": {
+          "geom": "RR_lower/geom#13",
+          "first_contact_step": 29,
+          "total_steps": 5146,
+          "total_fraction": 0.5717777777777778,
+          "hold_steps": 971,
+          "hold_fraction": 0.971,
+          "hold_with_foot": 971,
+          "hold_without_foot": 0,
+          "gait_steps": 4175,
+          "gait_fraction": 0.521875,
+          "stance_total_steps": 5601,
+          "stance_box_steps": 3848,
+          "stance_box_fraction": 0.6870201749687556,
+          "stance_with_foot": 3848,
+          "stance_without_foot": 0,
+          "swing_total_steps": 2399,
+          "swing_box_steps": 327,
+          "swing_box_fraction": 0.13630679449770738,
+          "swing_with_foot": 314,
+          "swing_without_foot": 13,
+          "foot_surface_clearance_mm_when_box_touches": {
+            "hold": {
+              "n": 971,
+              "mean": -0.7151161998669101,
+              "p50": -0.7086337838820957,
+              "p90": -0.6309810403227799,
+              "p95": -0.6206416541611063,
+              "p99": -0.6147962347381306,
+              "min": -0.992046407296496,
+              "max": -0.5529963025437931
+            },
+            "stance": {
+              "n": 3848,
+              "mean": -1.4006013187539734,
+              "p50": -1.3712276375864143,
+              "p90": -1.050532670820799,
+              "p95": -0.819996874436396,
+              "p99": -0.7567087019754143,
+              "min": -2.51419894419144,
+              "max": -0.7076593085596954
+            },
+            "swing": {
+              "n": 327,
+              "mean": -0.8294396495425064,
+              "p50": -0.9861058094533778,
+              "p90": -0.1773541739346906,
+              "p95": -0.03544208879906223,
+              "p99": 0.08732880185718148,
+              "min": -1.2577507175557434,
+              "max": 0.11231539076110142
+            }
+          },
+          "commanded_a1_plus_a2_deg_when_box_touches": {
+            "stance": {
+              "n": 3848,
+              "mean": 29.899619343897562,
+              "p50": 30.082522233151344,
+              "p90": 34.29969954105637,
+              "p95": 34.77928660026074,
+              "p99": 35.1446265216991,
+              "min": 23.780343349972803,
+              "max": 35.23401693156299
+            },
+            "swing": {
+              "n": 327,
+              "mean": 36.65679856525973,
+              "p50": 36.749111656275105,
+              "p90": 37.58637102936882,
+              "p95": 37.6949764280234,
+              "p99": 37.803581826678,
+              "min": 35.23401693156301,
+              "max": 37.83073317634166
+            }
+          }
+        }
+      }
+    }
+  }
+}
