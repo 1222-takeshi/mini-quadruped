@@ -1149,3 +1149,105 @@ flips per joint, and at most 0.855 rad/s knee speed.
   `simulation/lag_model/`, `simulation/servo_limit_study/`, and
   `simulation/spawn_height_fix/`) are left unchanged as the historical Euler
   records for sections 5–11.
+
+## Addendum (2027-01-02): Target Clamping Under implicitfast
+
+The earlier target-clamping study ([TROT_CLAMP_STUDY.md](TROT_CLAMP_STUDY.md),
+`simulation/clamp_study/`) ran under explicit Euler before the lower-link
+collision-box shortening and row-0 spawn-height offset. Re-running
+`--clamp-targets` on the current default model (`integrator="implicitfast"`,
+shortened lower-link boxes, +0.588354 mm row-0 spawn offset) and default host
+gait (`duty = 0.5`, `stride_mm = 36.0`, `hip_height_mm = 95.0`,
+`knee_offset_deg = -25.0`, 40 samples/cycle, 0.5 s hold, five 1.6 s cycles,
+0.5 ms timestep, MuJoCo 4.2.0 / NumPy 2.5.5) tests what clamping commanded
+targets to the model's joint range changes once the explicit-Euler artefact is
+removed.
+
+The new clamped run completed all 17,000 finite steps (`step_error: null`,
+`nan_or_inf_state: false`), recorded in
+[clamp_study_implicitfast/clamped.json](../simulation/clamp_study_implicitfast/clamped.json)
+and
+[clamp_study_implicitfast/clamped.jsonl](../simulation/clamp_study_implicitfast/clamped.jsonl).
+The runner logged `clamped_steps=170/17000` (1.0%),
+`clamped_joint_commands=340`, and `max_clamp_delta_rad=0.000505823` (~0.029°).
+The existing `simulation/clamp_study/` files and the default
+[mujoco_feasibility_result.json](../simulation/mujoco_feasibility_result.json)
+(byte-identical to
+[integrator_study/implicitfast.json](../simulation/integrator_study/implicitfast.json))
+are unchanged.
+
+### Clamped vs unclamped (`implicitfast`) and Euler-era clamp
+
+The Euler-era clamp column is
+[clamp_study/clamped.json](../simulation/clamp_study/clamped.json) /
+[clamp_study/clamped.jsonl](../simulation/clamp_study/clamped.jsonl) (pre-fix
+model; per-step `non_foot_floor_contact` was not logged in that JSONL format).
+The unclamped `implicitfast` column is the current default in
+[integrator_study/implicitfast.json](../simulation/integrator_study/implicitfast.json) /
+[integrator_study/implicitfast.jsonl](../simulation/integrator_study/implicitfast.jsonl).
+
+| Metric | Euler-era clamped (`clamp_study`) | `implicitfast` default (unclamped) | `implicitfast` clamped (`clamp_study_implicitfast`) |
+|---|---:|---:|---:|
+| Final tilt | 179.93° | 1.38° (1.376763°) | 1.38° (1.376760°) |
+| Peak tilt (time since start) | 180.00° at 6.8580 s | 10.53° (10.525861°) at 0.9535 s | 10.53° (10.525941°) at 0.9535 s |
+| Mean gait-phase tilt (steps 1000–16999) | 164.78° | 6.22° (6.220112°) | 6.22° (6.220096°) |
+| Final base height | 50.13 mm | 93.50 mm (93.500812 mm) | 93.50 mm (93.500811 mm) |
+| Forward displacement (+x) | +24.01 cm | +21.34 cm (+21.336113 cm) | +21.34 cm (+21.336186 cm) |
+| Lateral displacement (+y) | +28.50 cm | +1.12 cm (+1.116819 cm) | +1.12 cm (+1.116736 cm) |
+| Max joint tracking error | 0.2530 rad | 0.0942 rad (0.0941613 rad) | 0.0942 rad (0.0941614 rad) |
+| Saturated steps, full run | 15,976 / 17,000 (93.98%) | 0 / 17,000 (0%) | 0 / 17,000 (0%) |
+| Feet touching floor per step, mean (min–max) | 0.005 (0–4) | 2.666 (2–4) | 2.666 (2–4) |
+| Foot contact FL / FR / RL / RR (% of all steps) | 0.17 / 0.10 / 0.09 / 0.16 | 55.14 / 55.56 / 77.78 / 78.14 | 55.14 / 55.56 / 77.78 / 78.14 |
+| Gait steps with zero feet touching (of 16,000) | 16,000 (100%) | 0 (0%) | 0 (0%) |
+| Steps with any non-foot floor contact | not logged per step | 16,750 / 17,000 (98.53%) | 16,750 / 17,000 (98.53%) |
+| Non-foot floor contact points, summed across steps | 21,690 | 51,371 | 51,373 |
+
+### What clamping changes now
+
+Under `implicitfast`, clamping the commanded targets to the joint range changes
+**practically nothing** in locomotion at the default gait:
+
+- **Forward and lateral motion:** Forward displacement changes by +0.73 µm
+  (+7.28 × 10⁻⁷ m) and lateral displacement by −0.83 µm (−8.34 × 10⁻⁷ m).
+- **Tilt and height:** Final tilt differs by −2.9 × 10⁻⁶°, peak tilt by
+  +7.9 × 10⁻⁵° (at the same step, 1906 / 0.9535 s), mean gait tilt by
+  −1.6 × 10⁻⁵°, and final base height by −1.7 nm. Across all 17,000 steps
+  (first diverging at step 1473, 0.7370 s), the largest step-by-step
+  differences are 0.000343° in tilt (step 9514) and 0.11 µm in base height
+  (step 4695).
+- **Contact and saturation:** Per-leg foot-floor contact flags, per-step
+  non-foot floor-contact flags, and contacting non-foot geom sets are
+  identical on every single step (0 / 17,000 steps differ). Only the summed
+  non-foot floor contact point count increases by 2 (51,371 to 51,373,
+  +0.004%). Actuator saturation remains 0 / 17,000 in both runs, and max joint
+  tracking error shifts by +1.1 × 10⁻⁷ rad.
+
+In the Euler-era study, clamping shifted the 45°/90° tilt crossings by 57–66
+steps and changed the inverted tumbling endpoint because the chattering
+explicit-Euler instability amplified a 0.000506 rad (~0.029°) perturbation.
+With `implicitfast`, where the integrator artefact is absent and the joint
+limits already bound joint motion, clamping those 170 steps has a negligible
+effect on forward progress, body attitude, or floor contact.
+
+### Scope and caveats
+
+- **No pass/fail criteria.** These numbers compare two configurations of the
+  same simulator run without defining a pass/fail threshold.
+- **Assumed-limits model.** Actuator limits (±0.177 N·m), PD gains
+  (`kp = 1.0 N·m/rad`, `kv = 0.03 N·m·s/rad`), absence of servo velocity/lag
+  limits, contact parameters, and uniform-box inertias are unmeasured
+  modelling assumptions. Both `implicitfast` runs still have mixed foot and
+  lower-link floor contact on 98.53% of steps.
+- **Not evidence about the real machine.** Insensitivity to 0.029° target
+  clamping in MuJoCo does not establish physical servo range margin, load
+  tracking, or walking on hardware.
+
+To reproduce from the repository root (with MuJoCo 4.2.0 and NumPy 2.5.5):
+
+```sh
+out=simulation/clamp_study_implicitfast
+mkdir -p "$out"
+.venv/bin/python tools/mujoco_feasibility.py --clamp-targets --timeseries "$out/clamped.jsonl"
+cp simulation/mujoco_feasibility_result.json "$out/clamped.json"
+git restore -- simulation/mujoco_feasibility_result.json
+```
