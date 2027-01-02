@@ -1047,3 +1047,105 @@ none in the lag run. Gait-phase saturation is 16,000 / 16,000 in the lag run.
   [first stand](SESSION1.md#section-3---first-stand),
   [profile measurement map](INDIVIDUAL_PROFILE.md#how-session-1-measurements-fill-the-profile)
   and [individual profile](../profile/mini_quadruped_profile.json).
+
+## Addendum (2027-01-02): Integrator Switch From Euler to implicitfast
+
+Testing the follow-up noted at the end of
+[Section 11](#11-hold-phase-saturation-which-pd-term-reaches-the-cap) on the
+current post-geometry-fix model isolates the integrator as the dominant driver
+of hold saturation, gait saturation, and the simulated fall. Changing only
+`<option>` in [make_mjcf.py](../tools/make_mjcf.py) from MuJoCo's default
+explicit Euler (`mjINT_EULER`) to `integrator="implicitfast"`
+(`mjINT_IMPLICITFAST`) keeps the model upright and walking forward across all
+five trot cycles with zero saturated steps. The RL environment
+([quadruped_env.py](../rl/quadruped_env.py)) already uses `implicitfast` for
+the same numerical-stability reason.
+
+### Euler vs implicitfast on the current model
+
+Both runs use MuJoCo 4.2.0, the same default PD gains (`kp = 1.0 N·m/rad`,
+`kv = 0.03 N·m·s/rad`), force limit (±0.177 N·m), 0.5 ms timestep, 0.5 s hold,
+five 1.6 s gait cycles (17,000 steps, all finite), and +0.588354 mm row-0
+spawn offset. The Euler column is the recorded run in
+[spawn_height_fix/default.json](../simulation/spawn_height_fix/default.json)
+and
+[spawn_height_fix/default.jsonl](../simulation/spawn_height_fix/default.jsonl);
+the `implicitfast` column is the new default run in
+[integrator_study/implicitfast.json](../simulation/integrator_study/implicitfast.json)
+and
+[integrator_study/implicitfast.jsonl](../simulation/integrator_study/implicitfast.jsonl)
+(copied from the regenerated
+[mujoco_feasibility_result.json](../simulation/mujoco_feasibility_result.json)).
+
+| Metric | Euler (`spawn_height_fix`) | `implicitfast` (`integrator_study`) |
+|---|---:|---:|
+| Final tilt | 93.83° | 1.38° |
+| Peak tilt (time since start) | 111.02° at 1.3065 s | 10.53° at 0.9535 s |
+| Final base height | 42.28 mm | 93.50 mm |
+| Forward displacement (+x) | −16.65 cm | +21.34 cm |
+| Lateral displacement (+y) | +43.30 cm | +1.12 cm |
+| Max joint tracking error | 0.2895 rad | 0.0942 rad |
+| Saturated steps, full run | 16,994 / 17,000 (99.96%) | 0 / 17,000 (0%) |
+| Saturated steps, hold / gait | 994 / 1,000 and 16,000 / 16,000 | 0 / 1,000 and 0 / 16,000 |
+| Feet touching floor per step, mean (min–max) | 0.096 (0–4) | 2.666 (2–4) |
+| Foot contact FL / FR / RL / RR (% of all steps) | 1.95 / 4.02 / 1.39 / 2.28 | 55.14 / 55.56 / 77.78 / 78.14 |
+| Gait steps with zero feet touching | 15,566 / 16,000 (97.29%) | 0 / 16,000 (0%) |
+| Steps with any non-foot floor contact | 8,844 / 17,000 (52.02%) | 16,750 / 17,000 (98.53%) |
+| Non-foot floor contact points, summed across steps | 13,116 | 51,371 |
+
+Repeating the Section 11 hold probe ([hold_saturation.py](../tools/hold_saturation.py))
+confirms the scalar stability check `kv·dt/I > 2` (2.47 locked-base and
+4.3–4.4 free-base at the knees): Euler produced 994 / 1,000 saturated hold
+steps (4,100 / 4,244 saturated actuator-steps from the velocity term alone),
+621–920 velocity sign flips per joint, and up to 26.51 rad/s knee speed;
+`implicitfast` produces 0 / 1,000 saturated hold steps, 3–6 velocity sign
+flips per joint, and at most 0.855 rad/s knee speed.
+
+### Revised interpretation
+
+- **The earlier sensitivity studies were measured under explicit Euler, and
+  their interpretation changes.** Target clamping, doubling the actuator
+  force limit, changing duty factor, scaling PD gains, and the rate-limited
+  lag check all ran under Euler, where explicitly stepping the damping term
+  produced a chattering velocity-feedback instability at the light knees.
+- **Saturation and the simulated fall were dominated by the integrator's
+  explicit damping treatment.** Because the cap clipped the unstable velocity
+  chatter on nearly every step under Euler, the earlier runs measured a
+  numerically chattering controller rather than the open-loop trot under the
+  assumed PD law. Switching to `implicitfast` eliminates saturation across the
+  entire hold and five-cycle trot and removes the fall.
+
+### Remaining caveats
+
+- **Lower-link floor contact is still frequent.** In the `implicitfast` run,
+  at least one non-foot geom touches the floor on 16,750 / 17,000 steps
+  (98.53%; 51,371 summed contact points), and every non-foot contact involves
+  one of the four lower-link boxes (`FL_lower/geom#4`, `FR_lower/geom#7`,
+  `RL_lower/geom#10`, `RR_lower/geom#13`). The run therefore shows forward
+  locomotion with mixed foot and lower-link contact, not clean foot-only
+  support.
+- **Actuator and contact parameters remain unmeasured assumptions.** The PD
+  gains (`kp = 1.0`, `kv = 0.03`), force limit (±0.177 N·m), absence of servo
+  velocity/lag limits, foot radius, floor friction, and uniform-box inertias
+  are modelling assumptions, not hardware measurements.
+- **Not evidence about the real machine.** Staying upright and advancing
+  +21.34 cm in MuJoCo under `implicitfast` removes a simulator artefact; it
+  does not verify hardware torque margin, servo lag, power-rail voltage under
+  load, or physical walking. Session 1 measurements remain required.
+
+### Default model and preserved study records
+
+- [make_mjcf.py](../tools/make_mjcf.py) now writes `integrator="implicitfast"`
+  on `<option>` by default, and [mini_quadruped.xml](../simulation/mini_quadruped.xml)
+  has been regenerated from it.
+- The current-default feasibility summary
+  [mujoco_feasibility_result.json](../simulation/mujoco_feasibility_result.json)
+  has been regenerated under `implicitfast` and copied with its per-step time
+  series into `simulation/integrator_study/` (`implicitfast.json` and
+  `implicitfast.jsonl`).
+- All previously recorded Euler study folders (`simulation/clamp_study/`,
+  `simulation/clearance_study/`, `simulation/duty_study/`,
+  `simulation/foot_plane_fix/`, `simulation/gain_study/`,
+  `simulation/lag_model/`, `simulation/servo_limit_study/`, and
+  `simulation/spawn_height_fix/`) are left unchanged as the historical Euler
+  records for sections 5–11.

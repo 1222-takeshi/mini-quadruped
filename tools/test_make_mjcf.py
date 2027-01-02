@@ -41,6 +41,7 @@ class MakeMjcfTest(unittest.TestCase):
         self.assertEqual(len(list(self.root.iter("joint"))), 8)
         self.assertEqual(len(list(self.root.iter("freejoint"))), 1)
         self.assertEqual(len(list(self.root.find("actuator"))), 8)
+        self.assertEqual(self.root.find("option").get("integrator"), "implicitfast")
 
     def test_committed_model_is_up_to_date(self):
         committed = ROOT / "simulation" / "mini_quadruped.xml"
